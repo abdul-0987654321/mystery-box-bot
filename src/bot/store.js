@@ -1,0 +1,371 @@
+'use strict';
+
+/**
+ * All database reads and writes the bot and dashboard need.
+ * Keeping them here means the SQL is in one place, not scattered
+ * through the conversation logic.
+ */
+
+const crypto = require('crypto');
+const { query, withTransaction } = require('../db/pool');
+const { config } = require('../config');
+
+// ---------------------------------------------------------------- settings
+
+async function getSetting(key, fallback = '') {
+  const { rows } = await query('SELECT value FROM settings WHERE key = $1', [key]);
+  return rows.length ? rows[0].value : fallback;
+}
+
+async function setSetting(key, value) {
+  await query(
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()`,
+    [key, value]
+  );
+}
+
+// --------------------------------------------------------------- locations
+
+async function availableLocations(limit = 10) {
+  const { rows } = await query(
+    `SELECT id, name, area, price, maps_url, status
+       FROM locations
+      WHERE status = 'available'
+      ORDER BY id
+      LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+async function allLocations() {
+  const { rows } = await query(
+    `SELECT l.*,
+            (SELECT COUNT(*) FROM orders o
+              WHERE o.location_id = l.id AND o.status = 'approved') AS sold_count
+       FROM locations l
+      ORDER BY l.status, l.id`
+  );
+  return rows;
+}
+
+async function getLocation(id) {
+  const { rows } = await query('SELECT * FROM locations WHERE id = $1', [id]);
+  return rows[0] || null;
+}
+
+async function createLocation({ name, area, price, maps_url }) {
+  const { rows } = await query(
+    `INSERT INTO locations (name, area, price, maps_url)
+     VALUES ($1, $2, $3, $4) RETURNING *`,
+    [name, area || null, price, maps_url]
+  );
+  return rows[0];
+}
+
+async function updateLocation(id, fields) {
+  const allowed = ['name', 'area', 'price', 'maps_url', 'status'];
+  const sets = [];
+  const values = [];
+  for (const key of allowed) {
+    if (fields[key] !== undefined) {
+      values.push(fields[key]);
+      sets.push(`${key} = $${values.length}`);
+    }
+  }
+  if (!sets.length) return getLocation(id);
+  values.push(id);
+  const { rows } = await query(
+    `UPDATE locations SET ${sets.join(', ')}, updated_at = now()
+      WHERE id = $${values.length} RETURNING *`,
+    values
+  );
+  return rows[0] || null;
+}
+
+async function deleteLocation(id) {
+  // ON DELETE RESTRICT protects any location that already has orders,
+  // so hide it instead of losing the sales history.
+  const { rows } = await query(
+    `SELECT COUNT(*)::int AS n FROM orders WHERE location_id = $1`,
+    [id]
+  );
+  if (rows[0].n > 0) {
+    await updateLocation(id, { status: 'hidden' });
+    return { deleted: false, hidden: true };
+  }
+  await query('DELETE FROM locations WHERE id = $1', [id]);
+  return { deleted: true, hidden: false };
+}
+
+// ------------------------------------------------------------------ orders
+
+function makeReference() {
+  // Short, unambiguous, easy to type into a bank payment note.
+  // No 0/O or 1/I so customers cannot mistype it.
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i += 1) {
+    out += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return `MB-${out}`;
+}
+
+/**
+ * Reserves a box for a customer.
+ *
+ * This is the function that stops two people buying the same box.
+ * The row is locked with FOR UPDATE, the status is re-checked inside
+ * the transaction, and a partial unique index on orders is the final
+ * backstop if two requests somehow arrive at the same instant.
+ */
+async function reserveLocation(locationId, waId, customerName) {
+  return withTransaction(async (client) => {
+    const { rows: locks } = await client.query(
+      `SELECT * FROM locations WHERE id = $1 FOR UPDATE`,
+      [locationId]
+    );
+    const location = locks[0];
+    if (!location) return { ok: false, reason: 'not_found' };
+    if (location.status !== 'available') return { ok: false, reason: 'taken', location };
+
+    const reference = makeReference();
+    const reservedUntil = new Date(Date.now() + config.reservationMinutes * 60 * 1000);
+
+    const { rows: orderRows } = await client.query(
+      `INSERT INTO orders
+         (location_id, customer_wa, customer_name, reference_code, amount, status, reserved_until)
+       VALUES ($1, $2, $3, $4, $5, 'awaiting_payment', $6)
+       RETURNING *`,
+      [locationId, waId, customerName || null, reference, location.price, reservedUntil]
+    );
+
+    await client.query(
+      `UPDATE locations SET status = 'reserved', updated_at = now() WHERE id = $1`,
+      [locationId]
+    );
+
+    return { ok: true, order: orderRows[0], location };
+  });
+}
+
+/** The customer's one live order, if any. */
+async function liveOrderFor(waId) {
+  const { rows } = await query(
+    `SELECT o.*, l.name AS location_name, l.area AS location_area, l.maps_url
+       FROM orders o
+       JOIN locations l ON l.id = o.location_id
+      WHERE o.customer_wa = $1
+        AND o.status IN ('awaiting_payment', 'awaiting_approval')
+      ORDER BY o.created_at DESC
+      LIMIT 1`,
+    [waId]
+  );
+  return rows[0] || null;
+}
+
+async function attachScreenshot(orderId, { url, hash }) {
+  try {
+    const { rows } = await query(
+      `UPDATE orders
+          SET screenshot_url = $2,
+              screenshot_hash = $3,
+              status = 'awaiting_approval',
+              updated_at = now()
+        WHERE id = $1
+        RETURNING *`,
+      [orderId, url || null, hash || null]
+    );
+    return { ok: true, order: rows[0] };
+  } catch (err) {
+    // The unique index on screenshot_hash fired: this exact image
+    // has already been used to claim another box.
+    if (err.code === '23505') return { ok: false, reason: 'duplicate' };
+    throw err;
+  }
+}
+
+async function pendingOrders() {
+  const { rows } = await query(
+    `SELECT o.*, l.name AS location_name, l.area AS location_area
+       FROM orders o
+       JOIN locations l ON l.id = o.location_id
+      WHERE o.status = 'awaiting_approval'
+      ORDER BY o.updated_at ASC`
+  );
+  return rows;
+}
+
+async function recentOrders(limit = 50) {
+  const { rows } = await query(
+    `SELECT o.*, l.name AS location_name
+       FROM orders o
+       JOIN locations l ON l.id = o.location_id
+      ORDER BY o.created_at DESC
+      LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+async function getOrder(id) {
+  const { rows } = await query(
+    `SELECT o.*, l.name AS location_name, l.area AS location_area, l.maps_url
+       FROM orders o
+       JOIN locations l ON l.id = o.location_id
+      WHERE o.id = $1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function approveOrder(id) {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE orders SET status = 'approved', approved_at = now(), updated_at = now()
+        WHERE id = $1 AND status = 'awaiting_approval'
+        RETURNING *`,
+      [id]
+    );
+    if (!rows.length) return { ok: false, reason: 'not_pending' };
+
+    await client.query(
+      `UPDATE locations SET status = 'sold', updated_at = now() WHERE id = $1`,
+      [rows[0].location_id]
+    );
+
+    const { rows: locs } = await client.query('SELECT * FROM locations WHERE id = $1', [
+      rows[0].location_id,
+    ]);
+    return { ok: true, order: rows[0], location: locs[0] };
+  });
+}
+
+async function rejectOrder(id, reason) {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE orders
+          SET status = 'rejected', rejected_reason = $2, updated_at = now()
+        WHERE id = $1 AND status IN ('awaiting_approval', 'awaiting_payment')
+        RETURNING *`,
+      [id, reason || null]
+    );
+    if (!rows.length) return { ok: false, reason: 'not_pending' };
+
+    // Put the box back on the menu.
+    await client.query(
+      `UPDATE locations SET status = 'available', updated_at = now() WHERE id = $1`,
+      [rows[0].location_id]
+    );
+    return { ok: true, order: rows[0] };
+  });
+}
+
+/**
+ * Releases boxes whose reservation ran out without a payment screenshot.
+ * Returns the expired orders so the customer can be told.
+ */
+async function expireStaleReservations() {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE orders
+          SET status = 'expired', updated_at = now()
+        WHERE status = 'awaiting_payment'
+          AND reserved_until < now()
+        RETURNING *`
+    );
+    if (!rows.length) return [];
+
+    const ids = rows.map((r) => r.location_id);
+    await client.query(
+      `UPDATE locations SET status = 'available', updated_at = now()
+        WHERE id = ANY($1::int[]) AND status = 'reserved'`,
+      [ids]
+    );
+
+    const { rows: locs } = await client.query(
+      `SELECT id, name FROM locations WHERE id = ANY($1::int[])`,
+      [ids]
+    );
+    const byId = new Map(locs.map((l) => [l.id, l]));
+
+    return rows.map((order) => ({ order, location: byId.get(order.location_id) }));
+  });
+}
+
+// ----------------------------------------------------------- conversations
+
+async function getConversation(waId) {
+  const { rows } = await query('SELECT * FROM conversations WHERE wa_id = $1', [waId]);
+  return rows[0] || { wa_id: waId, state: 'new', data: {} };
+}
+
+async function saveConversation(waId, state, data, lastMessage) {
+  await query(
+    `INSERT INTO conversations (wa_id, state, data, last_message, updated_at)
+     VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (wa_id) DO UPDATE
+       SET state = $2, data = $3, last_message = $4, updated_at = now()`,
+    [waId, state, data || {}, (lastMessage || '').slice(0, 500)]
+  );
+}
+
+// ------------------------------------------------------------------- stats
+
+async function dailySummary() {
+  const { rows } = await query(
+    `SELECT
+        COUNT(*) FILTER (WHERE status = 'approved' AND approved_at::date = current_date)        AS sold_today,
+        COALESCE(SUM(amount) FILTER (WHERE status = 'approved' AND approved_at::date = current_date), 0) AS revenue_today,
+        COUNT(*) FILTER (WHERE status = 'approved')                                            AS sold_total,
+        COALESCE(SUM(amount) FILTER (WHERE status = 'approved'), 0)                            AS revenue_total,
+        COUNT(*) FILTER (WHERE status = 'awaiting_approval')                                   AS pending,
+        COUNT(*) FILTER (WHERE status = 'awaiting_payment')                                    AS reserved
+      FROM orders`
+  );
+  const { rows: locRows } = await query(
+    `SELECT COUNT(*) FILTER (WHERE status = 'available') AS available FROM locations`
+  );
+  return { ...rows[0], ...locRows[0] };
+}
+
+// --------------------------------------------------------------- debug log
+
+async function logMessage({ waId, direction, type, body, raw }) {
+  try {
+    await query(
+      `INSERT INTO message_log (wa_id, direction, type, body, raw)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [waId || null, direction, type || null, (body || '').slice(0, 2000), raw || null]
+    );
+  } catch (err) {
+    // Logging must never break the conversation.
+    console.warn('[store] message log failed:', err.message);
+  }
+}
+
+module.exports = {
+  getSetting,
+  setSetting,
+  availableLocations,
+  allLocations,
+  getLocation,
+  createLocation,
+  updateLocation,
+  deleteLocation,
+  reserveLocation,
+  liveOrderFor,
+  attachScreenshot,
+  pendingOrders,
+  recentOrders,
+  getOrder,
+  approveOrder,
+  rejectOrder,
+  expireStaleReservations,
+  getConversation,
+  saveConversation,
+  dailySummary,
+  logMessage,
+  makeReference,
+};

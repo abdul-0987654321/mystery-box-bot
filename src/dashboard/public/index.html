@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mystery Box Dashboard</title>
+<style>
+  :root {
+    --bg:#0f1117; --card:#181b24; --line:#262b38; --text:#e8eaf0;
+    --muted:#9aa3b5; --accent:#2f81f7; --green:#2ea043; --red:#da3633; --amber:#d29922;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); padding:16px;
+         font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1000px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:center;
+           gap:12px; flex-wrap:wrap; margin-bottom:20px; }
+  h1 { font-size:20px; margin:0; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  button { font:inherit; border:0; border-radius:8px; padding:9px 14px;
+           cursor:pointer; background:var(--accent); color:#fff; font-weight:600; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
+  button.ok { background:var(--green); }
+  button.no { background:var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+
+  .tabs { display:flex; gap:6px; margin-bottom:18px; flex-wrap:wrap; }
+  .tabs button { background:transparent; border:1px solid var(--line); color:var(--muted); }
+  .tabs button[aria-selected="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
+           gap:10px; margin-bottom:22px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:11px; padding:14px; }
+  .stat .n { font-size:22px; font-weight:700; }
+  .stat .l { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; }
+
+  .card { background:var(--card); border:1px solid var(--line);
+          border-radius:12px; padding:16px; margin-bottom:16px; }
+
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.4px; }
+  .scroll { overflow-x:auto; }
+
+  .pill { font-size:12px; padding:2px 9px; border-radius:99px; display:inline-block; white-space:nowrap; }
+  .available { background:rgba(46,160,67,.18); color:#4ac26b; }
+  .reserved, .awaiting_payment { background:rgba(210,153,34,.18); color:#e3b341; }
+  .sold, .approved { background:rgba(47,129,247,.18); color:#6cb0ff; }
+  .hidden, .rejected, .expired { background:rgba(218,54,51,.18); color:#ff7b72; }
+  .awaiting_approval { background:rgba(210,153,34,.3); color:#f0c674; }
+
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--line);
+                    background:#11141b; color:var(--text); font:inherit; }
+  textarea { min-height:90px; resize:vertical; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:560px) { .grid2 { grid-template-columns:1fr; } }
+
+  .empty { color:var(--muted); padding:18px 4px; text-align:center; }
+  .msg { padding:10px 12px; border-radius:8px; margin-bottom:12px; font-size:14px; display:none; }
+  .msg.show { display:block; }
+  .msg.good { background:rgba(46,160,67,.15); color:#4ac26b; }
+  .msg.bad { background:rgba(218,54,51,.15); color:#ff7b72; }
+  .row-actions { display:flex; gap:6px; flex-wrap:wrap; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Mystery Box Dashboard</h1>
+    <div style="display:flex;gap:8px">
+      <button class="ghost" id="refresh">Refresh</button>
+      <button class="ghost" id="logout">Log out</button>
+    </div>
+  </header>
+
+  <div class="msg" id="msg"></div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="pending" aria-selected="true">Pending payments</button>
+    <button role="tab" data-tab="boxes" aria-selected="false">Boxes</button>
+    <button role="tab" data-tab="orders" aria-selected="false">All orders</button>
+    <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
+  </div>
+
+  <section id="tab-pending">
+    <div class="card">
+      <h2>Waiting for your approval</h2>
+      <div class="scroll"><div id="pendingBody"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-boxes" hidden>
+    <div class="card">
+      <h2>Add a box</h2>
+      <div class="grid2">
+        <div>
+          <label for="name">Location name (shown to customers)</label>
+          <input id="name" placeholder="Saddar Bazaar">
+        </div>
+        <div>
+          <label for="area">Area hint (optional)</label>
+          <input id="area" placeholder="near Metro station">
+        </div>
+        <div>
+          <label for="price">Price</label>
+          <input id="price" type="number" min="1" placeholder="2000">
+        </div>
+        <div>
+          <label for="maps">Google Maps link (sent only after approval)</label>
+          <input id="maps" placeholder="https://maps.app.goo.gl/...">
+        </div>
+      </div>
+      <button id="addBox" style="margin-top:14px">Add box</button>
+    </div>
+
+    <div class="card">
+      <h2>All boxes</h2>
+      <div class="scroll"><div id="boxesBody"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-orders" hidden>
+    <div class="card">
+      <h2>Recent orders</h2>
+      <div class="scroll"><div id="ordersBody"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h2>Settings</h2>
+      <label for="businessName">Business name</label>
+      <input id="businessName">
+
+      <label for="paymentDetails">Payment details shown to customers</label>
+      <textarea id="paymentDetails" placeholder="Bank: HBL&#10;Account title: ...&#10;Account number: ...&#10;Easypaisa: ..."></textarea>
+
+      <label for="audioUrl">Greeting voice note URL (.ogg or .mp3)</label>
+      <input id="audioUrl" placeholder="https://...">
+
+      <button id="saveSettings" style="margin-top:14px">Save settings</button>
+    </div>
+  </section>
+</div>
+
+<script>
+const msgEl = document.getElementById('msg');
+let msgTimer;
+
+function flash(text, good = true) {
+  clearTimeout(msgTimer);
+  msgEl.textContent = text;
+  msgEl.className = 'msg show ' + (good ? 'good' : 'bad');
+  msgTimer = setTimeout(() => { msgEl.className = 'msg'; }, 4000);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch('/dashboard/api' + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (res.status === 401) { window.location.href = '/dashboard/login'; return null; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+const money = (n) => Number(n).toLocaleString('en-US');
+const when = (t) => t ? new Date(t).toLocaleString('en-GB', { dateStyle:'short', timeStyle:'short' }) : '-';
+
+// ---- tabs
+document.querySelectorAll('[role="tab"]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[role="tab"]').forEach((b) =>
+      b.setAttribute('aria-selected', String(b === btn)));
+    ['pending','boxes','orders','settings'].forEach((name) => {
+      document.getElementById('tab-' + name).hidden = (name !== btn.dataset.tab);
+    });
+  });
+});
+
+// ---- stats
+async function loadStats() {
+  const s = await api('/summary');
+  if (!s) return;
+  document.getElementById('stats').innerHTML = [
+    ['Available boxes', s.available],
+    ['Pending approval', s.pending],
+    ['Reserved now', s.reserved],
+    ['Sold today', s.sold_today],
+    ['Revenue today', money(s.revenue_today)],
+    ['Sold total', s.sold_total],
+    ['Revenue total', money(s.revenue_total)],
+  ].map(([l, n]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
+}
+
+// ---- pending
+async function loadPending() {
+  const rows = await api('/orders/pending');
+  if (!rows) return;
+  const el = document.getElementById('pendingBody');
+
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty">Nothing waiting. All caught up.</div>';
+    return;
+  }
+
+  el.innerHTML = `<table><thead><tr>
+      <th>Order</th><th>Customer</th><th>Box</th><th>Amount</th>
+      <th>Reference</th><th>Receipt</th><th>Received</th><th></th>
+    </tr></thead><tbody>` +
+    rows.map((o) => `<tr>
+      <td>#${o.id}</td>
+      <td>${esc(o.customer_name || '')}<br><span style="color:var(--muted)">${esc(o.customer_wa)}</span></td>
+      <td>${esc(o.location_name)}</td>
+      <td>${money(o.amount)}</td>
+      <td><code>${esc(o.reference_code)}</code></td>
+      <td>${o.screenshot_url ? `<a href="${esc(o.screenshot_url)}" target="_blank" rel="noopener">View</a>` : '<span style="color:var(--muted)">check WhatsApp</span>'}</td>
+      <td>${when(o.updated_at)}</td>
+      <td><div class="row-actions">
+        <button class="ok" data-approve="${o.id}">Approve</button>
+        <button class="no" data-reject="${o.id}">Reject</button>
+      </div></td>
+    </tr>`).join('') + '</tbody></table>';
+}
+
+// ---- boxes
+async function loadBoxes() {
+  const rows = await api('/locations');
+  if (!rows) return;
+  const el = document.getElementById('boxesBody');
+
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty">No boxes yet. Add one above.</div>';
+    return;
+  }
+
+  el.innerHTML = `<table><thead><tr>
+      <th>Name</th><th>Area</th><th>Price</th><th>Status</th><th>Map</th><th></th>
+    </tr></thead><tbody>` +
+    rows.map((l) => `<tr>
+      <td>${esc(l.name)}</td>
+      <td>${esc(l.area || '-')}</td>
+      <td>${money(l.price)}</td>
+      <td><span class="pill ${esc(l.status)}">${esc(l.status)}</span></td>
+      <td><a href="${esc(l.maps_url)}" target="_blank" rel="noopener">Open</a></td>
+      <td><div class="row-actions">
+        ${l.status === 'hidden'
+          ? `<button class="ghost" data-show="${l.id}">Unhide</button>`
+          : `<button class="ghost" data-hide="${l.id}">Hide</button>`}
+        ${l.status === 'sold'
+          ? `<button class="ghost" data-reopen="${l.id}">Mark available</button>` : ''}
+        <button class="no" data-del="${l.id}">Delete</button>
+      </div></td>
+    </tr>`).join('') + '</tbody></table>';
+}
+
+// ---- orders
+async function loadOrders() {
+  const rows = await api('/orders');
+  if (!rows) return;
+  const el = document.getElementById('ordersBody');
+
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty">No orders yet.</div>';
+    return;
+  }
+
+  el.innerHTML = `<table><thead><tr>
+      <th>Order</th><th>Customer</th><th>Box</th><th>Amount</th>
+      <th>Reference</th><th>Status</th><th>Created</th>
+    </tr></thead><tbody>` +
+    rows.map((o) => `<tr>
+      <td>#${o.id}</td>
+      <td>${esc(o.customer_wa)}</td>
+      <td>${esc(o.location_name)}</td>
+      <td>${money(o.amount)}</td>
+      <td><code>${esc(o.reference_code)}</code></td>
+      <td><span class="pill ${esc(o.status)}">${esc(o.status.replace(/_/g,' '))}</span></td>
+      <td>${when(o.created_at)}</td>
+    </tr>`).join('') + '</tbody></table>';
+}
+
+// ---- settings
+async function loadSettings() {
+  const s = await api('/settings');
+  if (!s) return;
+  document.getElementById('businessName').value = s.business_name || '';
+  document.getElementById('paymentDetails').value = s.payment_details || '';
+  document.getElementById('audioUrl').value = s.greeting_audio_url || '';
+}
+
+async function loadAll() {
+  try {
+    await Promise.all([loadStats(), loadPending(), loadBoxes(), loadOrders(), loadSettings()]);
+  } catch (err) {
+    flash(err.message, false);
+  }
+}
+
+// ---- actions
+document.body.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLButtonElement)) return;
+
+  try {
+    if (t.dataset.approve) {
+      t.disabled = true;
+      await api(`/orders/${t.dataset.approve}/approve`, { method: 'POST' });
+      flash('Approved. Location sent to the customer.');
+      await loadAll();
+    }
+
+    if (t.dataset.reject) {
+      const reason = prompt('Reason for rejecting (optional, the customer sees this):') || '';
+      t.disabled = true;
+      await api(`/orders/${t.dataset.reject}/reject`, {
+        method: 'POST', body: JSON.stringify({ reason }),
+      });
+      flash('Rejected. The box is back on the menu.');
+      await loadAll();
+    }
+
+    if (t.dataset.hide)   { await api(`/locations/${t.dataset.hide}`,   { method:'PATCH', body: JSON.stringify({ status:'hidden' }) });    await loadAll(); }
+    if (t.dataset.show)   { await api(`/locations/${t.dataset.show}`,   { method:'PATCH', body: JSON.stringify({ status:'available' }) }); await loadAll(); }
+    if (t.dataset.reopen) { await api(`/locations/${t.dataset.reopen}`, { method:'PATCH', body: JSON.stringify({ status:'available' }) }); await loadAll(); }
+
+    if (t.dataset.del) {
+      if (!confirm('Delete this box? If it already has orders it will be hidden instead, to keep the sales history.')) return;
+      const r = await api(`/locations/${t.dataset.del}`, { method: 'DELETE' });
+      flash(r.hidden ? 'It had orders, so it was hidden instead of deleted.' : 'Box deleted.');
+      await loadAll();
+    }
+  } catch (err) {
+    flash(err.message, false);
+    t.disabled = false;
+  }
+});
+
+document.getElementById('addBox').addEventListener('click', async (e) => {
+  const body = {
+    name: document.getElementById('name').value,
+    area: document.getElementById('area').value,
+    price: document.getElementById('price').value,
+    maps_url: document.getElementById('maps').value,
+  };
+  try {
+    e.target.disabled = true;
+    await api('/locations', { method: 'POST', body: JSON.stringify(body) });
+    ['name','area','price','maps'].forEach((id) => { document.getElementById(id).value = ''; });
+    flash('Box added and live on the menu.');
+    await loadAll();
+  } catch (err) {
+    flash(err.message, false);
+  }
+  e.target.disabled = false;
+});
+
+document.getElementById('saveSettings').addEventListener('click', async (e) => {
+  try {
+    e.target.disabled = true;
+    await api('/settings', { method: 'POST', body: JSON.stringify({
+      business_name: document.getElementById('businessName').value,
+      payment_details: document.getElementById('paymentDetails').value,
+      greeting_audio_url: document.getElementById('audioUrl').value,
+    })});
+    flash('Settings saved.');
+  } catch (err) {
+    flash(err.message, false);
+  }
+  e.target.disabled = false;
+});
+
+document.getElementById('refresh').addEventListener('click', loadAll);
+document.getElementById('logout').addEventListener('click', async () => {
+  await fetch('/dashboard/logout', { method: 'POST' });
+  window.location.href = '/dashboard/login';
+});
+
+loadAll();
+setInterval(() => { loadStats().catch(() => {}); loadPending().catch(() => {}); }, 30000);
+</script>
+</body>
+</html>

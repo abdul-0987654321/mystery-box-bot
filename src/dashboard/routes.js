@@ -1,0 +1,230 @@
+'use strict';
+
+/**
+ * The owner's dashboard: add and remove boxes, approve or reject
+ * payments, see the sales history.
+ *
+ * Login is a single shared password (DASHBOARD_PASSWORD) held in a
+ * signed cookie. That is the right weight for one owner; if he ever
+ * needs separate staff logins, replace this file with real accounts.
+ */
+
+const crypto = require('crypto');
+const express = require('express');
+const path = require('path');
+const { config } = require('../config');
+const store = require('../bot/store');
+const flow = require('../bot/flow');
+
+const router = express.Router();
+
+const COOKIE = 'mb_session';
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function signToken(expiresAt) {
+  const payload = String(expiresAt);
+  const sig = crypto
+    .createHmac('sha256', config.dashboard.sessionSecret)
+    .update(payload)
+    .digest('hex');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return false;
+
+  const expected = crypto
+    .createHmac('sha256', config.dashboard.sessionSecret)
+    .update(payload)
+    .digest('hex');
+
+  // Fixed-time compare so the signature cannot be guessed byte by byte.
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+
+  return Number(payload) > Date.now();
+}
+
+function requireAuth(req, res, next) {
+  if (verifyToken(req.cookies[COOKIE])) return next();
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'not logged in' });
+  return res.redirect('/dashboard/login');
+}
+
+// ------------------------------------------------------------------- login
+
+router.get('/login', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'login.html'));
+});
+
+router.post('/login', (req, res) => {
+  const given = String((req.body && req.body.password) || '');
+  const real = config.dashboard.password;
+
+  const a = Buffer.from(given.padEnd(64).slice(0, 64));
+  const b = Buffer.from(real.padEnd(64).slice(0, 64));
+  const ok = given.length > 0 && crypto.timingSafeEqual(a, b);
+
+  if (!ok) {
+    console.warn('[dashboard] failed login from', req.ip);
+    return res.status(401).json({ error: 'Wrong password' });
+  }
+
+  const expiresAt = Date.now() + MAX_AGE_MS;
+  res.cookie(COOKIE, signToken(expiresAt), {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.publicUrl.startsWith('https'),
+    maxAge: MAX_AGE_MS,
+  });
+  res.json({ ok: true });
+});
+
+router.post('/logout', (req, res) => {
+  res.clearCookie(COOKIE);
+  res.json({ ok: true });
+});
+
+// -------------------------------------------------------------------- page
+
+router.get('/', requireAuth, (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// --------------------------------------------------------------------- API
+
+router.use('/api', requireAuth);
+
+router.get('/api/summary', async (req, res, next) => {
+  try {
+    res.json(await store.dailySummary());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/api/locations', async (req, res, next) => {
+  try {
+    res.json(await store.allLocations());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/locations', async (req, res, next) => {
+  try {
+    const { name, area, price, maps_url } = req.body || {};
+
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Name is required' });
+    }
+    const amount = Number(price);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Price must be a number above zero' });
+    }
+    if (!maps_url || !/^https?:\/\//i.test(String(maps_url))) {
+      return res.status(400).json({ error: 'Maps link must start with http' });
+    }
+
+    const created = await store.createLocation({
+      name: String(name).trim(),
+      area: area ? String(area).trim() : null,
+      price: amount,
+      maps_url: String(maps_url).trim(),
+    });
+    res.json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/api/locations/:id', async (req, res, next) => {
+  try {
+    const updated = await store.updateLocation(Number(req.params.id), req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Not found' });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/api/locations/:id', async (req, res, next) => {
+  try {
+    const result = await store.deleteLocation(Number(req.params.id));
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/api/orders/pending', async (req, res, next) => {
+  try {
+    res.json(await store.pendingOrders());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/api/orders', async (req, res, next) => {
+  try {
+    res.json(await store.recentOrders(100));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/orders/:id/approve', async (req, res, next) => {
+  try {
+    const result = await flow.deliverApproved(Number(req.params.id));
+    if (!result.ok) {
+      return res.status(409).json({ error: 'This order is no longer awaiting approval' });
+    }
+    res.json({ ok: true, order: result.order });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/orders/:id/reject', async (req, res, next) => {
+  try {
+    const reason = req.body && req.body.reason ? String(req.body.reason).slice(0, 200) : null;
+    const result = await flow.deliverRejected(Number(req.params.id), reason);
+    if (!result.ok) {
+      return res.status(409).json({ error: 'This order is no longer awaiting approval' });
+    }
+    res.json({ ok: true, order: result.order });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/api/settings', async (req, res, next) => {
+  try {
+    res.json({
+      business_name: await store.getSetting('business_name', ''),
+      payment_details: await store.getSetting('payment_details', ''),
+      greeting_audio_url: await store.getSetting('greeting_audio_url', ''),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/settings', async (req, res, next) => {
+  try {
+    const allowed = ['business_name', 'payment_details', 'greeting_audio_url'];
+    for (const key of allowed) {
+      if (req.body && req.body[key] !== undefined) {
+        await store.setSetting(key, String(req.body[key]));
+      }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

@@ -1,0 +1,44 @@
+'use strict';
+
+/**
+ * Releases boxes whose reservation ran out without payment, and tells
+ * the customer the box is free again.
+ *
+ * Runs on a timer inside the web process - no separate cron service,
+ * which keeps this working on Render's free plan.
+ */
+
+const store = require('../bot/store');
+const wati = require('../wati/client');
+const M = require('../bot/messages');
+
+const EVERY_MS = 60 * 1000;
+
+async function runOnce() {
+  try {
+    const expired = await store.expireStaleReservations();
+    if (!expired.length) return;
+
+    console.log(`[expire] released ${expired.length} reservation(s)`);
+
+    for (const { order, location } of expired) {
+      if (!location) continue;
+      await wati.sendText(order.customer_wa, M.expired(location));
+      await store.saveConversation(order.customer_wa, 'browsing', {}, 'reservation expired');
+    }
+  } catch (err) {
+    console.error('[expire] failed:', err.message);
+  }
+}
+
+function start() {
+  // A first pass on boot catches anything that expired while the
+  // service was asleep or restarting.
+  runOnce();
+  const timer = setInterval(runOnce, EVERY_MS);
+  timer.unref();
+  console.log(`[expire] watching reservations every ${EVERY_MS / 1000}s`);
+  return timer;
+}
+
+module.exports = { start, runOnce };
