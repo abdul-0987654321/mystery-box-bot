@@ -7,6 +7,7 @@ const webhook = require('./bot/webhook');
 const dashboard = require('./dashboard/routes');
 const expireJob = require('./jobs/expireReservations');
 const { pool } = require('./db/pool');
+const { applySchema } = require('./db/migrate');
 
 validate();
 
@@ -17,13 +18,19 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Render pings this to check the service is alive.
+// Render pings this to check the service is alive. It also reports which
+// parts are switched on, so setup can be checked from a browser.
 app.get('/health', async (req, res) => {
+  const features = {
+    whatsapp: config.features.wati ? 'on' : 'off - WATI_API_TOKEN / WATI_TENANT_ID missing',
+    ai: config.features.openai ? 'on' : 'off - OPENAI_API_KEY missing, using keyword matching',
+    alerts: config.features.alerts ? 'on' : 'off - ALERT_NUMBERS empty',
+  };
   try {
-    await pool.query('SELECT 1');
-    res.json({ ok: true, db: 'up' });
+    await pool.query('SELECT 1 FROM locations LIMIT 1');
+    res.json({ ok: true, db: 'up', features });
   } catch (err) {
-    res.status(503).json({ ok: false, db: 'down', error: err.message });
+    res.status(503).json({ ok: false, db: 'down', error: err.message, features });
   }
 });
 
@@ -40,20 +47,44 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong' });
 });
 
-const server = app.listen(config.port, () => {
-  console.log(`\n  Mystery Box Bot listening on port ${config.port}`);
-  console.log(`  Dashboard: ${config.publicUrl || `http://localhost:${config.port}`}/dashboard`);
-  console.log(
-    `  Wati webhook: ${config.publicUrl || `http://localhost:${config.port}`}/webhook/wati?token=${config.wati.webhookToken}\n`
-  );
-  expireJob.start();
-});
+let server;
+
+async function boot() {
+  // Render's free plan has no Shell tab, so the schema is applied here
+  // rather than as a separate command nobody can run. Everything in
+  // schema.sql is CREATE ... IF NOT EXISTS, so this is safe every boot.
+  try {
+    console.log('[boot] applying database schema...');
+    await applySchema();
+    console.log('[boot] schema up to date.');
+  } catch (err) {
+    console.error('[boot] could not apply the schema:', err.message);
+    console.error('[boot] check DATABASE_URL - the app cannot run without its tables.');
+    process.exit(1);
+  }
+
+  const base = config.publicUrl || `http://localhost:${config.port}`;
+
+  server = app.listen(config.port, () => {
+    console.log(`\n  Mystery Box Bot listening on port ${config.port}`);
+    console.log(`  Dashboard:    ${base}/dashboard`);
+    console.log(`  Health check: ${base}/health`);
+    console.log(`  Wati webhook: ${base}/webhook/wati?token=${config.wati.webhookToken}\n`);
+    expireJob.start();
+  });
+}
+
+boot();
 
 function shutdown(signal) {
   console.log(`[${signal}] shutting down`);
-  server.close(() => {
+  if (server) {
+    server.close(() => {
+      pool.end().finally(() => process.exit(0));
+    });
+  } else {
     pool.end().finally(() => process.exit(0));
-  });
+  }
   setTimeout(() => process.exit(1), 10000).unref();
 }
 

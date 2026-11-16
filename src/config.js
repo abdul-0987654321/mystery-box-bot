@@ -54,15 +54,27 @@ const config = {
 };
 
 /**
- * Things the app cannot run without at all.
- * Anything missing here stops the boot, so a half-configured
- * deploy fails loudly instead of silently ignoring customers.
+ * Which parts of the system are usable with the configuration given.
+ * The dashboard only needs a database, so the owner can add his boxes
+ * and payment details before the WhatsApp side is connected.
+ */
+config.features = {
+  // Can the bot send and receive WhatsApp messages at all?
+  wati: Boolean(config.wati.token && config.wati.tenantId),
+  // Can it understand free text and voice notes? Without this it still
+  // works, using the keyword matching in ai/understand.js.
+  openai: Boolean(config.openai.apiKey),
+  // Can it alert the owner about a new payment?
+  alerts: Boolean(config.alerts.numbers.length),
+};
+
+/**
+ * Things the app cannot run without at all. These are all values the
+ * owner sets himself, so none of them depend on waiting for a client.
  */
 const required = [
   ['DATABASE_URL', config.databaseUrl],
-  ['WATI_API_TOKEN', config.wati.token],
   ['WATI_WEBHOOK_TOKEN', config.wati.webhookToken],
-  ['OPENAI_API_KEY', config.openai.apiKey],
   ['DASHBOARD_PASSWORD', config.dashboard.password],
   ['SESSION_SECRET', config.dashboard.sessionSecret],
 ];
@@ -84,18 +96,44 @@ function validate({ only } = {}) {
     process.exit(1);
   }
 
-  if (only) return; // partial check: the warnings below are not relevant yet
+  if (only) return; // partial check: the report below is not relevant yet
 
-  // Warnings only: the bot still runs, but one feature will not work.
-  if (!config.alerts.numbers.length) {
-    console.warn('[warn] ALERT_NUMBERS is empty - nobody will be alerted about new payments.');
+  // Say plainly what is and is not switched on, so a half-configured
+  // deploy is obvious in the logs rather than failing quietly later.
+  console.log('\n  Configuration');
+  console.log(`   database   ${tick(true)}`);
+  console.log(`   whatsapp   ${tick(config.features.wati)}`);
+  console.log(`   ai         ${tick(config.features.openai)}`);
+  console.log(`   alerts     ${tick(config.features.alerts)}`);
+
+  if (!config.features.wati) {
+    const which = [
+      !config.wati.token && 'WATI_API_TOKEN',
+      !config.wati.tenantId && 'WATI_TENANT_ID',
+    ].filter(Boolean).join(' and ');
+    console.warn(
+      `\n  [warn] WhatsApp is OFF - ${which} not set.\n` +
+      '         The dashboard works, so you can add boxes and payment details now.\n' +
+      '         Incoming customer messages will be refused until this is set.'
+    );
   }
-  if (!config.wati.tenantId) {
-    console.warn('[warn] WATI_TENANT_ID is empty - the legacy v1 send endpoints will fail.');
+  if (!config.features.openai) {
+    console.warn(
+      '  [warn] OPENAI_API_KEY not set - falling back to keyword matching.\n' +
+      '         Customers must type "list" or a menu number; voice notes will not be understood.'
+    );
+  }
+  if (!config.features.alerts) {
+    console.warn('  [warn] ALERT_NUMBERS is empty - new payments appear on the dashboard only.');
   }
   if (!config.publicUrl) {
-    console.warn('[warn] PUBLIC_URL is empty - approve links in alerts will be relative.');
+    console.warn('  [warn] PUBLIC_URL is empty - approve links in alerts will be relative.');
   }
+  console.log('');
+}
+
+function tick(on) {
+  return on ? 'on' : 'OFF';
 }
 
 module.exports = { config, validate };

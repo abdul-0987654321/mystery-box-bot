@@ -71,6 +71,17 @@ router.post('/wati', async (req, res) => {
     return res.status(401).json({ ok: false });
   }
 
+  // Without Wati credentials the bot can receive but never reply, so
+  // say so loudly instead of swallowing the customer's message.
+  if (!config.features.wati) {
+    console.error(
+      '[webhook] message received but WhatsApp is not configured ' +
+      '(WATI_API_TOKEN / WATI_TENANT_ID missing) - cannot reply to ' +
+      (req.body && req.body.waId ? req.body.waId : 'unknown sender')
+    );
+    return res.status(503).json({ ok: false, error: 'whatsapp not configured' });
+  }
+
   // Always answer immediately. Wati retries on a slow or failed reply,
   // which would make the bot answer the same customer twice.
   res.status(200).json({ ok: true });
