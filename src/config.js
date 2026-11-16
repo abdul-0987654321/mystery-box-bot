@@ -67,14 +67,24 @@ const required = [
   ['SESSION_SECRET', config.dashboard.sessionSecret],
 ];
 
-function validate() {
-  const missing = required.filter(([, value]) => !value).map(([name]) => name);
+/**
+ * @param {object}   [options]
+ * @param {string[]} [options.only]  check just these keys. The migration
+ *   uses this so the tables can be created with nothing but DATABASE_URL -
+ *   waiting on a Wati token should not block setting up the database.
+ */
+function validate({ only } = {}) {
+  const checks = only ? required.filter(([name]) => only.includes(name)) : required;
+
+  const missing = checks.filter(([, value]) => !value).map(([name]) => name);
   if (missing.length) {
     console.error('\nMissing required environment variables:');
     missing.forEach((name) => console.error('  - ' + name));
     console.error('\nCopy .env.example to .env and fill these in.\n');
     process.exit(1);
   }
+
+  if (only) return; // partial check: the warnings below are not relevant yet
 
   // Warnings only: the bot still runs, but one feature will not work.
   if (!config.alerts.numbers.length) {

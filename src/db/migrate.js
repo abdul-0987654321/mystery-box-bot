@@ -13,7 +13,9 @@ const { validate } = require('../config');
 const { pool } = require('./pool');
 
 async function main() {
-  validate();
+  // Only the database connection matters here. The Wati and OpenAI keys
+  // are not needed to create tables, so they must not block this.
+  validate({ only: ['DATABASE_URL'] });
 
   const sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   console.log('[migrate] applying schema...');
