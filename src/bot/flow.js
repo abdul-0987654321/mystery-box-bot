@@ -5,37 +5,69 @@
  *
  *   customer says hi            -> voice note + location menu
  *   customer picks a location   -> box reserved, payment details + reference code
- *   customer sends screenshot    -> owner alerted, customer told to wait
+ *   customer sends screenshot   -> owner alerted, customer told to wait
  *   owner approves (dashboard)  -> exact maps pin sent, box marked sold
  *
- * Nothing here talks to Wati or the database directly - it goes through
- * wati/client.js and bot/store.js, so this file stays readable.
+ * Nothing here talks to Meta or the database directly - it goes through
+ * meta/client.js and bot/store.js, so this file stays readable.
  */
 
 const crypto = require('crypto');
 const axios = require('axios');
 const { config } = require('../config');
 const store = require('./store');
-const wati = require('../wati/client');
+const wa = require('../meta/client');
 const M = require('./messages');
 const { understand, transcribe } = require('../ai/understand');
 const { alertNewPayment } = require('../alerts/notify');
 
-/** Sends the greeting voice note, if one has been configured. */
+// Prefix used on interactive list row ids, e.g. "loc_42".
+const ROW_PREFIX = 'loc_';
+
+/**
+ * Sends the greeting voice note, if one has been configured.
+ *
+ * Meta needs the file uploaded first, then sent by its media id. The
+ * id is cached so the same audio is not re-uploaded for every customer.
+ */
+let audioCache = { url: null, mediaId: null, uploadedAt: 0 };
+const AUDIO_CACHE_MS = 12 * 60 * 60 * 1000; // media ids last far longer, this is just to be safe
+
 async function sendGreetingAudio(waId) {
   const url = await store.getSetting('greeting_audio_url', '');
   if (!url) return false;
 
-  try {
-    const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000 });
-    // .ogg is delivered by WhatsApp as a real voice note rather than a file.
-    const filename = url.toLowerCase().includes('.mp3') ? 'greeting.mp3' : 'greeting.ogg';
-    const sent = await wati.sendFile(waId, Buffer.from(res.data), filename);
-    return sent.ok;
-  } catch (err) {
-    console.error('[flow] greeting audio failed:', err.message);
-    return false;
+  const fresh =
+    audioCache.mediaId &&
+    audioCache.url === url &&
+    Date.now() - audioCache.uploadedAt < AUDIO_CACHE_MS;
+
+  if (!fresh) {
+    try {
+      const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000 });
+      const isMp3 = url.toLowerCase().includes('.mp3');
+      // An ogg/opus file arrives as a real voice note; mp3 arrives as an
+      // audio attachment. Both play, the voice note just looks better.
+      const upload = await wa.uploadMedia(
+        Buffer.from(res.data),
+        isMp3 ? 'greeting.mp3' : 'greeting.ogg',
+        isMp3 ? 'audio/mpeg' : 'audio/ogg'
+      );
+      if (!upload.ok) return false;
+      audioCache = { url, mediaId: upload.id, uploadedAt: Date.now() };
+    } catch (err) {
+      console.error('[flow] greeting audio fetch failed:', err.message);
+      return false;
+    }
   }
+
+  const sent = await wa.sendAudioById(waId, audioCache.mediaId);
+  if (!sent.ok) {
+    // A stale media id is the usual cause - drop it so the next
+    // customer triggers a fresh upload.
+    audioCache = { url: null, mediaId: null, uploadedAt: 0 };
+  }
+  return sent.ok;
 }
 
 /** Shows the list of boxes still for sale. */
@@ -43,27 +75,27 @@ async function showLocations(waId) {
   const locations = await store.availableLocations(10);
 
   if (!locations.length) {
-    await wati.sendText(waId, M.noBoxes());
+    await wa.sendText(waId, M.noBoxes());
     return { state: 'browsing', locations };
   }
 
-  // Try the interactive list first - it is far easier to tap than typing.
   const rows = locations.map((l, i) => ({
-    title: `${i + 1}. ${l.name}`.slice(0, 24),
-    description: `${l.area ? l.area + ' - ' : ''}${M.money(l.price)}`.slice(0, 72),
+    id: `${ROW_PREFIX}${l.id}`,
+    title: `${i + 1}. ${l.name}`,
+    description: `${l.area ? l.area + ' - ' : ''}${M.money(l.price)}`,
   }));
 
-  const list = await wati.sendList(waId, {
+  const list = await wa.sendList(waId, {
     header: 'Available boxes',
     body: M.menuBody(locations.length),
     buttonText: 'See boxes',
     rows,
   });
 
-  // Interactive lists need an approved setup on some Wati plans, so fall
-  // back to a numbered text menu rather than leaving the customer stuck.
+  // If the interactive message is rejected for any reason, fall back to
+  // a numbered text menu rather than leaving the customer with nothing.
   if (!list.ok) {
-    await wati.sendText(waId, M.menuFallback(locations));
+    await wa.sendText(waId, M.menuFallback(locations));
   }
 
   return { state: 'browsing', locations };
@@ -73,7 +105,7 @@ async function showLocations(waId) {
 async function pickLocation(waId, senderName, locationId) {
   const existing = await store.liveOrderFor(waId);
   if (existing) {
-    await wati.sendText(
+    await wa.sendText(
       waId,
       M.alreadyHaveOrder(
         { name: existing.location_name },
@@ -88,9 +120,9 @@ async function pickLocation(waId, senderName, locationId) {
 
   if (!result.ok) {
     if (result.reason === 'taken') {
-      await wati.sendText(waId, M.alreadyReserved(result.location));
+      await wa.sendText(waId, M.alreadyReserved(result.location));
     } else {
-      await wati.sendText(waId, M.genericFallback());
+      await wa.sendText(waId, M.genericFallback());
     }
     await showLocations(waId);
     return 'browsing';
@@ -101,7 +133,7 @@ async function pickLocation(waId, senderName, locationId) {
     'Payment details are not set up yet. Please contact us.'
   );
 
-  await wati.sendText(
+  await wa.sendText(
     waId,
     M.reserved(
       result.location,
@@ -119,38 +151,38 @@ async function handleScreenshot(waId, payload) {
   const order = await store.liveOrderFor(waId);
 
   if (!order) {
-    await wati.sendText(waId, M.screenshotNoOrder());
+    await wa.sendText(waId, M.screenshotNoOrder());
     return 'browsing';
   }
 
   if (order.status === 'awaiting_approval') {
-    await wati.sendText(waId, M.screenshotReceived());
+    await wa.sendText(waId, M.screenshotReceived());
     return 'awaiting_approval';
   }
 
   // Hash the image so the same receipt can never claim two boxes.
   let hash = null;
-  let mediaUrl = payload.mediaUrl || null;
-
-  const media = await wati.downloadMedia({
-    url: payload.mediaUrl,
-    messageId: payload.whatsappMessageId,
-  });
+  const media = await wa.downloadMedia(payload.mediaId);
 
   if (media.ok) {
+    // Meta gives us its own sha256, but we hash the bytes ourselves so
+    // the value does not depend on Meta's hashing staying the same.
     hash = crypto.createHash('sha256').update(media.buffer).digest('hex');
   } else {
     console.warn(`[flow] could not download screenshot for order #${order.id} - saving without hash`);
   }
 
-  const attached = await store.attachScreenshot(order.id, { url: mediaUrl, hash });
+  const attached = await store.attachScreenshot(order.id, {
+    url: payload.mediaId, // the media id; the dashboard fetches it through our server
+    hash,
+  });
 
   if (!attached.ok && attached.reason === 'duplicate') {
-    await wati.sendText(waId, M.duplicateScreenshot());
+    await wa.sendText(waId, M.duplicateScreenshot());
     return 'awaiting_payment';
   }
 
-  await wati.sendText(waId, M.screenshotReceived());
+  await wa.sendText(waId, M.screenshotReceived());
   await alertNewPayment({ order: attached.order, locationName: order.location_name });
 
   return 'awaiting_approval';
@@ -164,7 +196,7 @@ async function deliverApproved(orderId) {
   const result = await store.approveOrder(orderId);
   if (!result.ok) return result;
 
-  await wati.sendText(result.order.customer_wa, M.approved(result.location));
+  await wa.sendText(result.order.customer_wa, M.approved(result.location));
   await store.saveConversation(result.order.customer_wa, 'done', {}, 'order approved');
   await store.logMessage({
     waId: result.order.customer_wa,
@@ -181,7 +213,7 @@ async function deliverRejected(orderId, reason) {
   const result = await store.rejectOrder(orderId, reason);
   if (!result.ok) return result;
 
-  await wati.sendText(result.order.customer_wa, M.rejected(reason));
+  await wa.sendText(result.order.customer_wa, M.rejected(reason));
   await store.saveConversation(result.order.customer_wa, 'browsing', {}, 'order rejected');
 
   return result;
@@ -189,12 +221,23 @@ async function deliverRejected(orderId, reason) {
 
 /**
  * Main entry point. `payload` is the normalised webhook message:
- *   { waId, senderName, type, text, mediaUrl, whatsappMessageId, listReplyTitle }
+ *   { waId, senderName, type, text, mediaId, messageId, listReplyId, listReplyTitle }
  */
 async function handleMessage(payload) {
   const { waId, senderName } = payload;
 
-  // ---- images: always treated as a payment screenshot
+  // ---- a tapped menu row carries the exact location id, so there is
+  //      nothing to guess and no need to involve the AI at all.
+  if (payload.listReplyId && payload.listReplyId.startsWith(ROW_PREFIX)) {
+    const locationId = parseInt(payload.listReplyId.slice(ROW_PREFIX.length), 10);
+    if (Number.isFinite(locationId)) {
+      const state = await pickLocation(waId, senderName, locationId);
+      await store.saveConversation(waId, state, {}, payload.listReplyTitle || '[menu tap]');
+      return;
+    }
+  }
+
+  // ---- images and documents are always treated as a payment screenshot
   if (payload.type === 'image' || payload.type === 'document') {
     const state = await handleScreenshot(waId, payload);
     await store.saveConversation(waId, state, {}, '[screenshot]');
@@ -202,28 +245,20 @@ async function handleMessage(payload) {
   }
 
   // ---- voice notes: transcribe, then treat as text
-  let text = payload.text || '';
+  let text = payload.text || payload.listReplyTitle || '';
 
   if (payload.type === 'audio' || payload.type === 'voice') {
-    const media = await wati.downloadMedia({
-      url: payload.mediaUrl,
-      messageId: payload.whatsappMessageId,
-    });
+    const media = await wa.downloadMedia(payload.mediaId);
     if (media.ok) {
       const t = await transcribe(media.buffer);
       text = t.text;
       console.log(`[flow] transcribed voice from ${waId}: "${text}"`);
     }
     if (!text) {
-      await wati.sendText(waId, M.genericFallback());
+      await wa.sendText(waId, M.genericFallback());
       await store.saveConversation(waId, 'browsing', {}, '[unreadable voice note]');
       return;
     }
-  }
-
-  // ---- a tapped list row comes back as its title, e.g. "2. Saddar Bazaar"
-  if (payload.listReplyTitle) {
-    text = payload.listReplyTitle;
   }
 
   const locations = await store.availableLocations(10);
@@ -240,7 +275,7 @@ async function handleMessage(payload) {
       // If there is no voice note yet, send the text welcome so the
       // customer is never met with silence.
       if (!audioSent) {
-        await wati.sendText(waId, M.greeting(businessName));
+        await wa.sendText(waId, M.greeting(businessName));
       }
       const shown = await showLocations(waId);
       state = shown.state;
@@ -262,7 +297,7 @@ async function handleMessage(payload) {
       const order = await store.liveOrderFor(waId);
       if (order) {
         const paymentDetails = await store.getSetting('payment_details', '');
-        await wati.sendText(
+        await wa.sendText(
           waId,
           M.reserved(
             { name: order.location_name, price: order.amount },
@@ -273,19 +308,19 @@ async function handleMessage(payload) {
         );
         state = 'awaiting_payment';
       } else {
-        await wati.sendText(waId, M.paymentInfoNoOrder());
+        await wa.sendText(waId, M.paymentInfoNoOrder());
       }
       break;
     }
 
     case 'help': {
       const businessName = await store.getSetting('business_name', 'Mystery Box');
-      await wati.sendText(waId, reply || M.help(businessName));
+      await wa.sendText(waId, reply || M.help(businessName));
       break;
     }
 
     default: {
-      await wati.sendText(waId, reply || M.genericFallback());
+      await wa.sendText(waId, reply || M.genericFallback());
       break;
     }
   }

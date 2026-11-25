@@ -222,7 +222,7 @@ async function loadPending() {
       <td>${esc(o.location_name)}</td>
       <td>${money(o.amount)}</td>
       <td><code>${esc(o.reference_code)}</code></td>
-      <td>${o.screenshot_url ? `<a href="${esc(o.screenshot_url)}" target="_blank" rel="noopener">View</a>` : '<span style="color:var(--muted)">check WhatsApp</span>'}</td>
+      <td>${o.screenshot_url ? `<a href="/dashboard/api/media/${encodeURIComponent(o.screenshot_url)}" target="_blank" rel="noopener">View</a>` : '<span style="color:var(--muted)">check WhatsApp</span>'}</td>
       <td>${when(o.updated_at)}</td>
       <td><div class="row-actions">
         <button class="ok" data-approve="${o.id}">Approve</button>

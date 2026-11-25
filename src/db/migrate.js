@@ -22,7 +22,7 @@ async function applySchema() {
 }
 
 async function main() {
-  // Only the database connection matters here. The Wati and OpenAI keys
+  // Only the database connection matters here. The Meta and OpenAI keys
   // are not needed to create tables, so they must not block this.
   validate({ only: ['DATABASE_URL'] });
 

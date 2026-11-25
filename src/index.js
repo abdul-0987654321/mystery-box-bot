@@ -14,7 +14,18 @@ validate();
 const app = express();
 
 app.set('trust proxy', 1); // Render sits behind a proxy
-app.use(express.json({ limit: '2mb' }));
+
+// Meta signs the webhook with a hash of the EXACT bytes it sent. Parsing
+// and re-serialising the JSON changes those bytes and breaks the hash, so
+// the untouched buffer is kept for webhook.js to verify against.
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
@@ -22,7 +33,12 @@ app.use(cookieParser());
 // parts are switched on, so setup can be checked from a browser.
 app.get('/health', async (req, res) => {
   const features = {
-    whatsapp: config.features.wati ? 'on' : 'off - WATI_API_TOKEN / WATI_TENANT_ID missing',
+    whatsapp: config.features.whatsapp
+      ? 'on'
+      : 'off - META_ACCESS_TOKEN / META_PHONE_NUMBER_ID missing',
+    signature: config.features.signature
+      ? 'on'
+      : 'off - META_APP_SECRET missing, webhooks are not verified',
     ai: config.features.openai ? 'on' : 'off - OPENAI_API_KEY missing, using keyword matching',
     alerts: config.features.alerts ? 'on' : 'off - ALERT_NUMBERS empty',
   };
@@ -69,7 +85,8 @@ async function boot() {
     console.log(`\n  Mystery Box Bot listening on port ${config.port}`);
     console.log(`  Dashboard:    ${base}/dashboard`);
     console.log(`  Health check: ${base}/health`);
-    console.log(`  Wati webhook: ${base}/webhook/wati?token=${config.wati.webhookToken}\n`);
+    console.log(`  Meta webhook: ${base}/webhook/whatsapp`);
+    console.log(`  Verify token: ${config.meta.verifyToken}\n`);
     expireJob.start();
   });
 }

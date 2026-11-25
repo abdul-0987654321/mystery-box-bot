@@ -1,13 +1,14 @@
 {
   "name": "mystery-box-bot",
   "version": "1.0.0",
-  "description": "WhatsApp automation for a mystery box business - Wati + OpenAI + Supabase",
+  "description": "WhatsApp automation for a mystery box business - Meta Cloud API + OpenAI + Supabase",
   "main": "src/index.js",
   "type": "commonjs",
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "migrate": "node src/db/migrate.js"
+    "migrate": "node src/db/migrate.js",
+    "whoami": "node src/tools/whoami.js"
   },
   "engines": {
     "node": ">=20"

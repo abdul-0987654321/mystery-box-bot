@@ -5,8 +5,8 @@ business number, hears a voice note, picks a hidden box location, pays,
 sends the receipt, and once the owner approves it the bot sends the exact
 Google Maps pin.
 
-Stack: Node.js + Express, Wati (official WhatsApp Business API), OpenAI,
-Supabase Postgres. Runs on Render.
+Stack: Node.js + Express, Meta WhatsApp Cloud API (no provider in
+between), OpenAI, Supabase Postgres. Runs on Render.
 
 ---
 
@@ -15,7 +15,7 @@ Supabase Postgres. Runs on Render.
 | Step | Customer | Bot |
 |------|----------|-----|
 | 1 | "hi" (text or voice note, any language) | Voice note greeting, then the list of available boxes |
-| 2 | Picks a box | Reserves it for 15 minutes, sends payment details and a unique reference code |
+| 2 | Taps a box | Reserves it for 15 minutes, sends payment details and a unique reference code |
 | 3 | Sends the payment screenshot | Confirms receipt, alerts the owner on WhatsApp |
 | 4 | — | Owner taps Approve in the dashboard |
 | 5 | — | Exact Maps pin sent, box marked sold |
@@ -30,53 +30,81 @@ the box goes back on the menu automatically.
 ### 1. Supabase
 
 1. Create a free project at supabase.com (Singapore region is closest).
-2. Project Settings → Database → Connection string → URI.
-3. Use the **pooled** connection (port 6543) for Render.
+2. Project Settings → Database → Connection string.
+3. Use the **Transaction pooler** (port **6543**). The direct connection
+   is IPv6 only and Render cannot reach it.
+4. Replace `[YOUR-PASSWORD]`, brackets included, with the real password.
+   Avoid symbols in the password or they must be URL encoded.
 
-### 2. Wati
+### 2. Meta app
 
-1. Connectors → API → **Create API Token**. Tick the contacts,
-   conversations and message-template scopes.
-2. Note your API host (e.g. `https://live-mt-server.wati.io`) and tenant id.
-3. Create the owner alert template: Broadcast → Templates → Add Template,
-   category **Utility**, with exactly three variables:
+The client does this in their own Meta account:
 
-   ```
-   New payment received. Customer: {{1}}. Box: {{2}}. Amount: {{3}}.
-   Open your dashboard to approve or reject.
-   ```
+1. business.facebook.com → Settings → Accounts → WhatsApp accounts,
+   confirm the number is listed there.
+2. developers.facebook.com → create an app, type **Business**.
+3. Add the **WhatsApp** product and connect the existing number.
+4. Add a payment method. Without one, sends fail with error 131042.
+5. Business Settings → System Users → create one → generate a
+   **permanent** token with `whatsapp_business_messaging` and
+   `whatsapp_business_management`.
 
-   Meta approval takes 1–2 days. Until it is approved, alerts appear in
-   the Render logs instead and the dashboard still works.
+Then collect: access token, WABA ID, App ID, App Secret.
 
-### 3. Environment
+Missing the Phone Number ID? Set `META_ACCESS_TOKEN` and `META_WABA_ID`
+and run:
+
+```bash
+npm run whoami
+```
+
+It prints the `META_PHONE_NUMBER_ID` line ready to paste.
+
+### 3. The owner alert template
+
+In the Meta dashboard → WhatsApp → Message Templates, create one named
+`new_payment_alert`, category **Utility**, with exactly three variables:
+
+```
+New payment received. Customer: {{1}}. Box: {{2}}. Amount: {{3}}.
+Open your dashboard to approve or reject.
+```
+
+Approval takes 1–2 days. Until then alerts appear in the Render logs
+instead, and the dashboard still works normally.
+
+### 4. Run it
 
 ```bash
 cp .env.example .env    # fill in every value
 npm install
-npm run migrate         # creates the tables
-npm start
+npm start               # the schema is applied automatically on boot
 ```
 
-### 4. Render
+### 5. Render
 
 1. New → Web Service → connect this repo.
 2. Build command `npm install`, start command `npm start`.
 3. Add every variable from `.env.example` under Environment.
-4. Set `PUBLIC_URL` to the Render URL once it is assigned.
-5. Run the migration once from the Render shell: `npm run migrate`.
+4. Set `PUBLIC_URL` to the Render URL once assigned.
 
-### 5. Point Wati at the bot
+There is no migration step. Render's free plan has no Shell tab, so the
+schema is applied on every boot instead.
 
-Connectors → Webhooks → Add Webhook:
+### 6. Point Meta at the bot
 
-- URL: `https://YOUR-APP.onrender.com/webhook/wati?token=YOUR_WATI_WEBHOOK_TOKEN`
-- Status: **Enabled**
-- Event: **Message Received**
+Meta dashboard → WhatsApp → Configuration → Webhook → Edit:
 
-Open the same URL in a browser first — it should say the endpoint is live.
+- Callback URL: `https://YOUR-APP.onrender.com/webhook/whatsapp`
+- Verify token: the value of `META_VERIFY_TOKEN`
 
-### 6. Fill in the business details
+Save. Meta sends a one-off GET handshake, which the bot answers
+automatically. Then under **Webhook fields**, subscribe to **messages**.
+
+Nothing arrives until that subscription is ticked. This is the step
+people forget.
+
+### 7. Fill in the business details
 
 Open `/dashboard`, log in with `DASHBOARD_PASSWORD`, then:
 
@@ -90,15 +118,15 @@ Open `/dashboard`, log in with `DASHBOARD_PASSWORD`, then:
 ```
 src/
   index.js              Express app, health check, graceful shutdown
-  config.js             env loading, fails fast on anything missing
+  config.js             env loading, feature report, fails fast when broken
   db/
     schema.sql          tables and the indexes that prevent double-selling
-    migrate.js          applies schema.sql, safe to re-run
+    migrate.js          applies schema.sql, runs on boot, safe to re-run
     pool.js             pg pool + transaction helper
-  wati/client.js        every Wati API call lives here
+  meta/client.js        every WhatsApp API call lives here
   ai/understand.js      OpenAI intent detection + voice transcription
   bot/
-    webhook.js          receives and normalises Wati's webhook
+    webhook.js          verification handshake, signature check, payload parsing
     flow.js             the conversation state machine
     store.js            all SQL
     messages.js         every line the customer sees
@@ -106,8 +134,9 @@ src/
   jobs/
     expireReservations.js   releases unpaid boxes every minute
   dashboard/
-    routes.js           login + JSON API
+    routes.js           login, JSON API, screenshot proxy
     public/             dashboard and login pages
+  tools/whoami.js       prints the Phone Number ID from the WABA ID
 ```
 
 ---
@@ -115,10 +144,10 @@ src/
 ## Things worth knowing
 
 **Double-selling is blocked in three places.** The box row is locked with
-`SELECT ... FOR UPDATE` during reservation, the status is re-checked inside
-the transaction, and a partial unique index on `orders` allows only one
-live order per location. Two customers tapping the same box at the same
-instant cannot both get it.
+`SELECT ... FOR UPDATE` during reservation, the status is re-checked
+inside the transaction, and a partial unique index on `orders` allows
+only one live order per location. Two customers tapping the same box at
+the same instant cannot both get it.
 
 **The same receipt cannot be reused.** Every screenshot is hashed with
 SHA-256 and the hash has a unique index. Sending a friend's old receipt
@@ -127,16 +156,29 @@ is rejected automatically.
 **The exact location is only ever sent after approval.** `maps_url` is
 never included in the menu or the payment message.
 
+**Menu taps carry the real location id.** Each interactive list row has
+`id: "loc_<id>"`, so when a customer taps one the bot knows exactly which
+box was chosen. No text matching and no AI guessing on the step where a
+mistake would cost money.
+
+**Webhooks are signature checked.** Every POST from Meta carries
+`X-Hub-Signature-256`, an HMAC of the raw body keyed with the app secret.
+`index.js` keeps the untouched bytes on `req.rawBody` because
+re-serialising the JSON would change them and break the hash. Without
+`META_APP_SECRET` the bot still runs but logs a warning on every request.
+
+**Screenshots are proxied, not linked.** Meta media URLs need the access
+token, which must never reach a browser, so the dashboard loads receipts
+through `/dashboard/api/media/:id` behind the login.
+
 **Owner alerts need an approved template.** WhatsApp only allows free
 text to someone who messaged you in the last 24 hours. The owner's number
-has not, so the alert must be a template. This is a WhatsApp rule, not a
-Wati one.
+has not, so the alert must be a template. This is a WhatsApp rule.
 
-**Wati's media field is undocumented.** Wati publishes the webhook's
-top-level fields but not where an image or audio URL sits inside `data`.
-`webhook.js` checks the likely paths and logs the whole payload when none
-match, so the first real screenshot pins it down. If the log shows a
-different field, add it to `extractMediaUrl`.
+**Service messages are billable.** Since 1 October 2026 Meta charges for
+service messages, though the first 1,000 per month per number are still
+free. Most of this bot's traffic is service messages, because the
+customer always writes first.
 
 **Render's free plan sleeps** after 15 minutes of no traffic and takes
 about a minute to wake. A customer messaging at 3am waits that minute for

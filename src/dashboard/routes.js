@@ -15,6 +15,7 @@ const path = require('path');
 const { config } = require('../config');
 const store = require('../bot/store');
 const flow = require('../bot/flow');
+const wa = require('../meta/client');
 
 const router = express.Router();
 
@@ -196,6 +197,28 @@ router.post('/api/orders/:id/reject', async (req, res, next) => {
       return res.status(409).json({ error: 'This order is no longer awaiting approval' });
     }
     res.json({ ok: true, order: result.order });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Serves an inbound payment screenshot.
+ *
+ * Meta's media files are not public - fetching one needs the access
+ * token, which must never reach the browser. So the dashboard asks for
+ * it here and the server fetches it on the owner's behalf.
+ *
+ * Behind requireAuth, so only the logged-in owner can view receipts.
+ */
+router.get('/api/media/:id', async (req, res, next) => {
+  try {
+    const media = await wa.downloadMedia(req.params.id);
+    if (!media.ok) {
+      return res.status(404).json({ error: 'Could not load this image from WhatsApp' });
+    }
+    res.set('Cache-Control', 'private, max-age=3600');
+    res.type(media.mimeType).send(media.buffer);
   } catch (err) {
     next(err);
   }

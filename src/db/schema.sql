@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS orders (
   amount           NUMERIC(12,2) NOT NULL,
   status           TEXT        NOT NULL DEFAULT 'awaiting_payment',
                    -- awaiting_payment | awaiting_approval | approved | rejected | expired
-  screenshot_url   TEXT,                       -- Wati media url / message id of the receipt
+  screenshot_url   TEXT,                       -- Meta media id of the receipt image
   screenshot_hash  TEXT,                       -- stops the same receipt being reused
   reserved_until   TIMESTAMPTZ NOT NULL,
   approved_at      TIMESTAMPTZ,

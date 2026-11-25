@@ -16,7 +16,7 @@ function int(name, fallback) {
 function list(name) {
   return str(name, '')
     .split(',')
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/[^\d]/g, ''))
     .filter(Boolean);
 }
 
@@ -26,11 +26,18 @@ const config = {
 
   databaseUrl: str('DATABASE_URL', ''),
 
-  wati: {
-    host: str('WATI_API_HOST', 'https://live-mt-server.wati.io').replace(/\/+$/, ''),
-    token: str('WATI_API_TOKEN', ''),
-    tenantId: str('WATI_TENANT_ID', ''),
-    webhookToken: str('WATI_WEBHOOK_TOKEN', ''),
+  meta: {
+    apiBase: 'https://graph.facebook.com',
+    apiVersion: str('META_API_VERSION', 'v26.0'),
+    accessToken: str('META_ACCESS_TOKEN', ''),
+    phoneNumberId: str('META_PHONE_NUMBER_ID', ''),
+    wabaId: str('META_WABA_ID', ''),
+    // Used to check the X-Hub-Signature-256 header on every webhook,
+    // so only Meta can post messages to this server.
+    appSecret: str('META_APP_SECRET', ''),
+    // A string of your own choosing. Meta sends it back during the
+    // one-off GET handshake when the webhook is first saved.
+    verifyToken: str('META_VERIFY_TOKEN', ''),
   },
 
   openai: {
@@ -42,6 +49,7 @@ const config = {
   alerts: {
     numbers: list('ALERT_NUMBERS'),
     templateName: str('ALERT_TEMPLATE_NAME', 'new_payment_alert'),
+    templateLanguage: str('ALERT_TEMPLATE_LANGUAGE', 'en'),
   },
 
   dashboard: {
@@ -55,12 +63,14 @@ const config = {
 
 /**
  * Which parts of the system are usable with the configuration given.
- * The dashboard only needs a database, so the owner can add his boxes
- * and payment details before the WhatsApp side is connected.
+ * The dashboard only needs a database, so boxes and payment details can
+ * be set up before the WhatsApp side is connected.
  */
 config.features = {
   // Can the bot send and receive WhatsApp messages at all?
-  wati: Boolean(config.wati.token && config.wati.tenantId),
+  whatsapp: Boolean(config.meta.accessToken && config.meta.phoneNumberId),
+  // Can it check that a webhook really came from Meta?
+  signature: Boolean(config.meta.appSecret),
   // Can it understand free text and voice notes? Without this it still
   // works, using the keyword matching in ai/understand.js.
   openai: Boolean(config.openai.apiKey),
@@ -74,7 +84,7 @@ config.features = {
  */
 const required = [
   ['DATABASE_URL', config.databaseUrl],
-  ['WATI_WEBHOOK_TOKEN', config.wati.webhookToken],
+  ['META_VERIFY_TOKEN', config.meta.verifyToken],
   ['DASHBOARD_PASSWORD', config.dashboard.password],
   ['SESSION_SECRET', config.dashboard.sessionSecret],
 ];
@@ -82,8 +92,7 @@ const required = [
 /**
  * @param {object}   [options]
  * @param {string[]} [options.only]  check just these keys. The migration
- *   uses this so the tables can be created with nothing but DATABASE_URL -
- *   waiting on a Wati token should not block setting up the database.
+ *   uses this so the tables can be created with nothing but DATABASE_URL.
  */
 function validate({ only } = {}) {
   const checks = only ? required.filter(([name]) => only.includes(name)) : required;
@@ -101,33 +110,41 @@ function validate({ only } = {}) {
   // Say plainly what is and is not switched on, so a half-configured
   // deploy is obvious in the logs rather than failing quietly later.
   console.log('\n  Configuration');
-  console.log(`   database   ${tick(true)}`);
-  console.log(`   whatsapp   ${tick(config.features.wati)}`);
-  console.log(`   ai         ${tick(config.features.openai)}`);
-  console.log(`   alerts     ${tick(config.features.alerts)}`);
+  console.log(`   database        ${tick(true)}`);
+  console.log(`   whatsapp        ${tick(config.features.whatsapp)}`);
+  console.log(`   signature check ${tick(config.features.signature)}`);
+  console.log(`   ai              ${tick(config.features.openai)}`);
+  console.log(`   alerts          ${tick(config.features.alerts)}`);
 
-  if (!config.features.wati) {
+  if (!config.features.whatsapp) {
     const which = [
-      !config.wati.token && 'WATI_API_TOKEN',
-      !config.wati.tenantId && 'WATI_TENANT_ID',
+      !config.meta.accessToken && 'META_ACCESS_TOKEN',
+      !config.meta.phoneNumberId && 'META_PHONE_NUMBER_ID',
     ].filter(Boolean).join(' and ');
     console.warn(
       `\n  [warn] WhatsApp is OFF - ${which} not set.\n` +
-      '         The dashboard works, so you can add boxes and payment details now.\n' +
+      '         The dashboard works, so boxes and payment details can be added now.\n' +
       '         Incoming customer messages will be refused until this is set.'
+    );
+  }
+  if (!config.features.signature) {
+    console.warn(
+      '  [warn] META_APP_SECRET not set - webhook signatures are NOT being checked.\n' +
+      '         Anyone who learns the webhook URL could post fake customer messages.\n' +
+      '         Set it before going live.'
     );
   }
   if (!config.features.openai) {
     console.warn(
       '  [warn] OPENAI_API_KEY not set - falling back to keyword matching.\n' +
-      '         Customers must type "list" or a menu number; voice notes will not be understood.'
+      '         Voice notes will not be understood.'
     );
   }
   if (!config.features.alerts) {
     console.warn('  [warn] ALERT_NUMBERS is empty - new payments appear on the dashboard only.');
   }
   if (!config.publicUrl) {
-    console.warn('  [warn] PUBLIC_URL is empty - approve links in alerts will be relative.');
+    console.warn('  [warn] PUBLIC_URL is empty - links in logs and alerts will be relative.');
   }
   console.log('');
 }

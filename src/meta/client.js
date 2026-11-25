@@ -1,0 +1,231 @@
+'use strict';
+
+/**
+ * Every call to WhatsApp goes through this file.
+ *
+ * This talks to Meta's Cloud API directly - no provider in between,
+ * no subscription, and no plan that can switch webhooks off.
+ *
+ *   send:     POST https://graph.facebook.com/v26.0/{PHONE_NUMBER_ID}/messages
+ *   upload:   POST https://graph.facebook.com/v26.0/{PHONE_NUMBER_ID}/media
+ *   download: GET  https://graph.facebook.com/v26.0/{MEDIA_ID}  -> then GET its url
+ *
+ * All of them authenticate with the permanent access token.
+ */
+
+const axios = require('axios');
+const FormData = require('form-data');
+const { config } = require('../config');
+
+const http = axios.create({
+  timeout: 20000,
+  headers: { Authorization: `Bearer ${config.meta.accessToken}` },
+});
+
+function graph(path) {
+  return `${config.meta.apiBase}/${config.meta.apiVersion}/${path}`;
+}
+
+function messagesUrl() {
+  return graph(`${config.meta.phoneNumberId}/messages`);
+}
+
+/**
+ * Meta returns real error detail in body.error. Pull out the useful part
+ * instead of logging a wall of JSON.
+ */
+function describeError(err) {
+  const apiError = err.response && err.response.data && err.response.data.error;
+  if (apiError) {
+    const bits = [apiError.code && `code ${apiError.code}`, apiError.message];
+    const detail = apiError.error_data && apiError.error_data.details;
+    if (detail) bits.push(detail);
+    return bits.filter(Boolean).join(' - ');
+  }
+  if (err.response) {
+    return `${err.response.status} ${JSON.stringify(err.response.data).slice(0, 300)}`;
+  }
+  return err.message;
+}
+
+async function send(payload, label) {
+  try {
+    const res = await http.post(messagesUrl(), {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      ...payload,
+    });
+    return { ok: true, data: res.data };
+  } catch (err) {
+    const reason = describeError(err);
+    console.error(`[meta] ${label} to ${payload.to} failed: ${reason}`);
+    return { ok: false, error: reason };
+  }
+}
+
+/**
+ * Plain text. Allowed whenever the customer messaged us in the last 24
+ * hours, which is always true when we are replying to them.
+ */
+async function sendText(to, body) {
+  return send(
+    { to, type: 'text', text: { preview_url: false, body: String(body).slice(0, 4096) } },
+    'sendText'
+  );
+}
+
+/**
+ * Interactive list - the location menu.
+ *
+ * Meta's limits, enforced here so a long menu degrades instead of erroring:
+ *   header   60 chars      body    1024 chars
+ *   button   20 chars      rows    10 in total
+ *   row.title 24 chars     row.description 72 chars
+ *
+ * Each row carries its own id, so when the customer taps one we get the
+ * exact location back rather than having to match on the title text.
+ */
+async function sendList(to, { header, body, buttonText, rows }) {
+  const section = {
+    title: String(header || 'Options').slice(0, 24),
+    rows: rows.slice(0, 10).map((r) => ({
+      id: String(r.id).slice(0, 200),
+      title: String(r.title).slice(0, 24),
+      ...(r.description ? { description: String(r.description).slice(0, 72) } : {}),
+    })),
+  };
+
+  return send(
+    {
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'list',
+        header: { type: 'text', text: String(header || 'Menu').slice(0, 60) },
+        body: { text: String(body).slice(0, 1024) },
+        action: {
+          button: String(buttonText || 'View options').slice(0, 20),
+          sections: [section],
+        },
+      },
+    },
+    'sendList'
+  );
+}
+
+/**
+ * Uploads a file to Meta and returns its media id.
+ * Audio uploaded as audio/ogg with opus is delivered as a true voice note;
+ * other formats arrive as a playable attachment instead.
+ */
+async function uploadMedia(buffer, filename, mimeType) {
+  try {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', mimeType);
+    form.append('file', buffer, { filename, contentType: mimeType });
+
+    const res = await http.post(graph(`${config.meta.phoneNumberId}/media`), form, {
+      headers: form.getHeaders(),
+    });
+    return { ok: true, id: res.data.id };
+  } catch (err) {
+    const reason = describeError(err);
+    console.error(`[meta] uploadMedia failed: ${reason}`);
+    return { ok: false, error: reason };
+  }
+}
+
+/** Sends an already uploaded audio file as a voice note. */
+async function sendAudioById(to, mediaId) {
+  return send({ to, type: 'audio', audio: { id: mediaId } }, 'sendAudio');
+}
+
+/**
+ * Approved template. The only way to message a number that has NOT
+ * written to us in the last 24 hours, which is why the owner alert
+ * uses it.
+ *
+ * `params` is an ordered array of strings for {{1}}, {{2}}, {{3}}...
+ */
+async function sendTemplate(to, templateName, languageCode, params) {
+  return send(
+    {
+      to,
+      type: 'template',
+      template: {
+        name: templateName,
+        language: { policy: 'deterministic', code: languageCode || 'en' },
+        components: params && params.length
+          ? [
+              {
+                type: 'body',
+                parameters: params.map((value) => ({
+                  type: 'text',
+                  text: String(value).slice(0, 1024),
+                })),
+              },
+            ]
+          : [],
+      },
+    },
+    'sendTemplate'
+  );
+}
+
+/**
+ * Downloads an inbound file (payment screenshot, voice note).
+ *
+ * Two steps, both needing the token:
+ *   1. GET /{MEDIA_ID}   -> { url, mime_type, file_size, ... }
+ *   2. GET that url      -> the bytes
+ *
+ * The url is short lived, so it is fetched immediately and never stored.
+ */
+async function downloadMedia(mediaId) {
+  if (!mediaId) return { ok: false, error: 'no media id given' };
+
+  try {
+    const meta = await http.get(graph(mediaId));
+    const url = meta.data && meta.data.url;
+    if (!url) return { ok: false, error: 'media lookup returned no url' };
+
+    const file = await http.get(url, { responseType: 'arraybuffer' });
+    return {
+      ok: true,
+      buffer: Buffer.from(file.data),
+      mimeType: meta.data.mime_type || 'application/octet-stream',
+      sha256: meta.data.sha256 || null,
+    };
+  } catch (err) {
+    const reason = describeError(err);
+    console.error(`[meta] downloadMedia ${mediaId} failed: ${reason}`);
+    return { ok: false, error: reason };
+  }
+}
+
+/**
+ * Looks up the phone numbers on the WhatsApp Business Account.
+ * Used by `npm run whoami` so the Phone Number ID never has to be
+ * hunted for by hand in the Meta dashboard.
+ */
+async function listPhoneNumbers(wabaId) {
+  try {
+    const res = await http.get(graph(`${wabaId}/phone_numbers`), {
+      params: { fields: 'id,display_phone_number,verified_name,quality_rating' },
+    });
+    return { ok: true, data: res.data.data || [] };
+  } catch (err) {
+    return { ok: false, error: describeError(err) };
+  }
+}
+
+module.exports = {
+  sendText,
+  sendList,
+  sendAudioById,
+  sendTemplate,
+  uploadMedia,
+  downloadMedia,
+  listPhoneNumbers,
+};

@@ -9,7 +9,7 @@
  */
 
 const store = require('../bot/store');
-const wati = require('../wati/client');
+const wa = require('../meta/client');
 const M = require('../bot/messages');
 
 const EVERY_MS = 60 * 1000;
@@ -23,7 +23,7 @@ async function runOnce() {
 
     for (const { order, location } of expired) {
       if (!location) continue;
-      await wati.sendText(order.customer_wa, M.expired(location));
+      await wa.sendText(order.customer_wa, M.expired(location));
       await store.saveConversation(order.customer_wa, 'browsing', {}, 'reservation expired');
     }
   } catch (err) {
