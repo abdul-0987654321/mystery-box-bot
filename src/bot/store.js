@@ -346,6 +346,26 @@ async function logMessage({ waId, direction, type, body, raw }) {
 }
 
 /**
+ * Writes what a voice note actually said back onto its log row, so the
+ * Inbox shows the words instead of "[audio]".
+ *
+ * Matched on Meta's own message id, which is kept inside raw.
+ */
+async function attachTranscript(waId, messageId, text) {
+  if (!messageId || !text) return;
+  try {
+    await query(
+      `UPDATE message_log
+          SET body = $3
+        WHERE wa_id = $1 AND raw->>'id' = $2`,
+      [waId, messageId, String(text).slice(0, 2000)]
+    );
+  } catch (err) {
+    console.warn('[store] transcript update failed:', err.message);
+  }
+}
+
+/**
  * One row per customer for the Inbox list: who they are, what they last
  * said, and how many messages are in the thread.
  *
@@ -434,6 +454,7 @@ module.exports = {
   saveConversation,
   dailySummary,
   logMessage,
+  attachTranscript,
   conversationList,
   conversationMessages,
   makeReference,

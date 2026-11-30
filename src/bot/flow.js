@@ -61,7 +61,7 @@ async function sendGreetingAudio(waId) {
     }
   }
 
-  const sent = await wa.sendAudioById(waId, audioCache.mediaId);
+  const sent = await wa.sendAudioById(waId, audioCache.mediaId, 'Greeting voice note');
   if (!sent.ok) {
     // A stale media id is the usual cause - drop it so the next
     // customer triggers a fresh upload.
@@ -85,7 +85,7 @@ async function say(waId, text, asVoice) {
     if (spoken.ok) {
       const upload = await wa.uploadMedia(spoken.buffer, 'reply.ogg', 'audio/ogg');
       if (upload.ok) {
-        const sent = await wa.sendAudioById(waId, upload.id);
+        const sent = await wa.sendAudioById(waId, upload.id, text);
         if (sent.ok) return sent;
       }
     }
@@ -280,6 +280,8 @@ async function handleMessage(payload) {
       const t = await transcribe(media.buffer);
       text = t.text;
       console.log(`[flow] transcribed voice from ${waId}: "${text}"`);
+      // Put the words on the log row so the Inbox reads like a real chat.
+      await store.attachTranscript(waId, payload.messageId, text);
     }
     if (!text) {
       await say(waId, M.genericFallback(), true);

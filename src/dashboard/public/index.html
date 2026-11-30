@@ -172,7 +172,10 @@
     padding: 16px; max-height: 560px; overflow-y: auto; background: var(--wash);
   }
   .thread-head {
-    position: sticky; top: -16px; margin: -16px -16px 14px; padding: 12px 16px;
+    position: sticky; top: -16px; z-index: 2;
+    /* No bottom margin: the gap is padding, so the opaque strip covers
+       the messages scrolling underneath it. */
+    margin: -16px -16px 0; padding: 12px 16px 14px;
     background: var(--paper); border-bottom: 1px solid var(--line);
   }
   .thread-head b { display: block; font-size: 14px; }
@@ -184,6 +187,10 @@
   .msg.in  { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
   .msg.out { background: var(--accent); color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
   .msg time { display: block; font-size: 11px; opacity: .72; margin-top: 4px; }
+  .vn {
+    display: block; font-size: 11px; font-weight: 600; opacity: .68;
+    letter-spacing: .02em; margin-bottom: 3px;
+  }
   .msg img { display: block; max-width: 100%; border-radius: 9px; margin-top: 7px; }
   .back { display: none; background: transparent; color: var(--accent); padding: 0 0 8px; min-height: 0; }
   @media (max-width: 700px) {
@@ -514,6 +521,13 @@ async function loadOrders() {
 }
 
 /* ---- inbox ---- */
+// Old rows logged before transcripts were saved still read "[audio]".
+const PLACEHOLDERS = {
+  '[audio]': 'Voice note', '[voice note]': 'Voice note', '[voice]': 'Voice note',
+  '[image]': 'Photo', '[document]': 'File', '[menu]': 'Box menu',
+};
+const preview = (s) => PLACEHOLDERS[String(s || '').toLowerCase()] || s || '—';
+
 let chats = [];
 let openChatId = null;
 
@@ -531,7 +545,7 @@ async function loadInbox() {
   el.innerHTML = chats.map((c) => `<button class="chat" data-chat="${esc(c.wa_id)}"
       aria-current="${String(c.wa_id === openChatId)}">
     <b>${esc(c.customer_name || '+' + c.wa_id)}</b>
-    <small>${c.last_direction === 'out' ? 'You: ' : ''}${esc(c.last_body || '—')}</small>
+    <small>${c.last_direction === 'out' ? 'You: ' : ''}${esc(preview(c.last_body))}</small>
     <small>${esc(ago(c.last_at))} · ${esc(c.message_count)} messages</small>
   </button>`).join('');
 }
@@ -562,11 +576,13 @@ async function openChat(waId) {
           ? `<img src="/dashboard/api/media/${encodeURIComponent(m.mediaId)}"
                   alt="Sent by the customer" loading="lazy">`
           : '';
+        // A voice note is marked as one, and shows what was said.
+        const voice = (m.type === 'audio' || m.type === 'voice')
+          ? '<span class="vn">Voice note</span>' : '';
         // The picture speaks for itself, so drop the "[image]" placeholder.
-        const label = (m.type === 'audio' || m.type === 'voice')
-          ? 'Voice note'
-          : (img ? '' : (m.body || ''));
-        return `<div class="msg ${m.direction === 'out' ? 'out' : 'in'}">${esc(label)}${img}<time>${esc(when(m.createdAt))}</time></div>`;
+        const raw = img ? '' : (m.body || '');
+        const label = /^\[[a-z ]+\]$/.test(raw) ? '' : raw;
+        return `<div class="msg ${m.direction === 'out' ? 'out' : 'in'}">${voice}${esc(label)}${img}<time>${esc(when(m.createdAt))}</time></div>`;
       }).join('')
     : '<div class="none" style="border:0"><b>Nothing here yet</b></div>';
 

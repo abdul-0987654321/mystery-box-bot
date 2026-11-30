@@ -65,7 +65,7 @@ function outgoingSummary(payload) {
   return `[${payload.type}]`;
 }
 
-function logOutgoing(payload) {
+function logOutgoing(payload, logBody) {
   try {
     // Lazy require avoids a load-order cycle, and logging must never
     // be able to break an actual send.
@@ -75,7 +75,9 @@ function logOutgoing(payload) {
         waId: payload.to,
         direction: 'out',
         type: payload.type,
-        body: outgoingSummary(payload),
+        // For a voice note this is the text we spoke, so the Inbox can
+        // show the words rather than just "[voice note]".
+        body: logBody || outgoingSummary(payload),
         raw: payload,
       })
       .catch(() => {});
@@ -84,14 +86,14 @@ function logOutgoing(payload) {
   }
 }
 
-async function send(payload, label) {
+async function send(payload, label, logBody) {
   try {
     const res = await http.post(messagesUrl(), {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       ...payload,
     });
-    logOutgoing(payload);
+    logOutgoing(payload, logBody);
     return { ok: true, data: res.data };
   } catch (err) {
     const reason = describeError(err);
@@ -173,9 +175,12 @@ async function uploadMedia(buffer, filename, mimeType) {
   }
 }
 
-/** Sends an already uploaded audio file as a voice note. */
-async function sendAudioById(to, mediaId) {
-  return send({ to, type: 'audio', audio: { id: mediaId } }, 'sendAudio');
+/**
+ * Sends an already uploaded audio file as a voice note.
+ * `spokenText` is what the audio says, kept only for the Inbox.
+ */
+async function sendAudioById(to, mediaId, spokenText) {
+  return send({ to, type: 'audio', audio: { id: mediaId } }, 'sendAudio', spokenText);
 }
 
 /**
