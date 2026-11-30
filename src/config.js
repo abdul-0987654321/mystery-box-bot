@@ -44,6 +44,9 @@ const config = {
     apiKey: str('OPENAI_API_KEY', ''),
     model: str('OPENAI_MODEL', 'gpt-4o-mini'),
     transcribeModel: str('OPENAI_TRANSCRIBE_MODEL', 'whisper-1'),
+    // Used to answer a customer's voice note with a voice note.
+    ttsModel: str('OPENAI_TTS_MODEL', 'tts-1'),
+    ttsVoice: str('OPENAI_TTS_VOICE', 'alloy'),
   },
 
   alerts: {

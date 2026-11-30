@@ -154,6 +154,47 @@
   }
   .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 
+  /* ---- inbox ---- */
+  .inbox { padding: 0; overflow: hidden; display: grid; grid-template-columns: 292px 1fr; }
+  .inbox-list { border-right: 1px solid var(--line); max-height: 560px; overflow-y: auto; }
+  .chat {
+    display: block; width: 100%; text-align: left; background: transparent;
+    color: var(--ink); border: 0; border-bottom: 1px solid var(--line);
+    border-radius: 0; padding: 12px 14px; min-height: 0;
+  }
+  .chat[aria-current="true"] { background: var(--sunk); }
+  .chat b { display: block; font-size: 13.5px; }
+  .chat small {
+    display: block; color: var(--muted); font-size: 12px; margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .inbox-thread {
+    padding: 16px; max-height: 560px; overflow-y: auto; background: var(--wash);
+  }
+  .thread-head {
+    position: sticky; top: -16px; margin: -16px -16px 14px; padding: 12px 16px;
+    background: var(--paper); border-bottom: 1px solid var(--line);
+  }
+  .thread-head b { display: block; font-size: 14px; }
+  .thread-head small { color: var(--muted); font-size: 12px; }
+  .msg {
+    max-width: 78%; padding: 9px 12px; border-radius: 13px; margin-bottom: 10px;
+    font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.in  { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg.out { background: var(--accent); color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
+  .msg time { display: block; font-size: 11px; opacity: .72; margin-top: 4px; }
+  .msg img { display: block; max-width: 100%; border-radius: 9px; margin-top: 7px; }
+  .back { display: none; background: transparent; color: var(--accent); padding: 0 0 8px; min-height: 0; }
+  @media (max-width: 700px) {
+    .inbox { grid-template-columns: 1fr; }
+    .inbox-list { border-right: 0; border-bottom: 1px solid var(--line); }
+    .inbox.open .inbox-list { display: none; }
+    .inbox:not(.open) .inbox-thread { display: none; }
+    .back { display: block; }
+    .msg { max-width: 88%; }
+  }
+
   /* ---- panels ---- */
   .panel {
     background: var(--paper); border: 1px solid var(--line);
@@ -244,6 +285,7 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="boxes" aria-selected="true">Boxes</button>
     <button role="tab" data-tab="orders" aria-selected="false">Orders</button>
+    <button role="tab" data-tab="inbox" aria-selected="false">Inbox</button>
     <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
   </div>
 
@@ -282,6 +324,15 @@
     <div class="panel">
       <h3>Recent orders</h3>
       <div id="orders"></div>
+    </div>
+  </section>
+
+  <section id="tab-inbox" hidden>
+    <div class="panel inbox" id="inbox">
+      <div class="inbox-list" id="inboxList"></div>
+      <div class="inbox-thread" id="inboxThread">
+        <div class="none"><b>Pick a chat</b>Every message and every screenshot a customer sent is kept here.</div>
+      </div>
     </div>
   </section>
 
@@ -351,9 +402,11 @@ document.querySelectorAll('[role="tab"]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[role="tab"]').forEach((b) =>
       b.setAttribute('aria-selected', String(b === btn)));
-    ['boxes', 'orders', 'settings'].forEach((n) => {
+    ['boxes', 'orders', 'inbox', 'settings'].forEach((n) => {
       document.getElementById('tab-' + n).hidden = (n !== btn.dataset.tab);
     });
+    // The inbox is the one tab worth re-reading every time it is opened.
+    if (btn.dataset.tab === 'inbox') loadInbox().catch((err) => flash(err.message, false));
   });
 });
 
@@ -460,6 +513,67 @@ async function loadOrders() {
   </div>`).join('');
 }
 
+/* ---- inbox ---- */
+let chats = [];
+let openChatId = null;
+
+async function loadInbox() {
+  const d = await api('/conversations');
+  if (!d) return;
+  chats = d.conversations || [];
+  const el = document.getElementById('inboxList');
+
+  if (!chats.length) {
+    el.innerHTML = '<div class="none" style="border:0"><b>No chats yet</b>Customer messages appear here as they come in.</div>';
+    return;
+  }
+
+  el.innerHTML = chats.map((c) => `<button class="chat" data-chat="${esc(c.wa_id)}"
+      aria-current="${String(c.wa_id === openChatId)}">
+    <b>${esc(c.customer_name || '+' + c.wa_id)}</b>
+    <small>${c.last_direction === 'out' ? 'You: ' : ''}${esc(c.last_body || '—')}</small>
+    <small>${esc(ago(c.last_at))} · ${esc(c.message_count)} messages</small>
+  </button>`).join('');
+}
+
+async function openChat(waId) {
+  const d = await api('/conversations/' + encodeURIComponent(waId));
+  if (!d) return;
+
+  openChatId = waId;
+  document.getElementById('inbox').classList.add('open');
+  document.querySelectorAll('[data-chat]').forEach((b) =>
+    b.setAttribute('aria-current', String(b.dataset.chat === waId)));
+
+  const who = chats.find((c) => c.wa_id === waId);
+  const el = document.getElementById('inboxThread');
+
+  const head = `<div class="thread-head">
+    <button class="back" data-back="1">← All chats</button>
+    <b>${esc((who && who.customer_name) || '+' + waId)}</b>
+    <small>+${esc(waId)}</small>
+  </div>`;
+
+  const body = d.messages.length
+    ? d.messages.map((m) => {
+        // Screenshots are fetched through our own server, because Meta's
+        // media urls need the access token.
+        const img = m.mediaId && (m.type === 'image' || m.type === 'document')
+          ? `<img src="/dashboard/api/media/${encodeURIComponent(m.mediaId)}"
+                  alt="Sent by the customer" loading="lazy">`
+          : '';
+        // The picture speaks for itself, so drop the "[image]" placeholder.
+        const label = (m.type === 'audio' || m.type === 'voice')
+          ? 'Voice note'
+          : (img ? '' : (m.body || ''));
+        return `<div class="msg ${m.direction === 'out' ? 'out' : 'in'}">${esc(label)}${img}<time>${esc(when(m.createdAt))}</time></div>`;
+      }).join('')
+    : '<div class="none" style="border:0"><b>Nothing here yet</b></div>';
+
+  el.innerHTML = head + body;
+  el.scrollTop = el.scrollHeight;
+}
+
 /* ---- settings ---- */
 async function loadSettings() {
   const s = await api('/settings');
@@ -485,6 +599,16 @@ async function loadAll() {
 document.body.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+
+  if (t.dataset.chat) {
+    try { await openChat(t.dataset.chat); } catch (err) { flash(err.message, false); }
+    return;
+  }
+
+  if (t.dataset.back) {
+    document.getElementById('inbox').classList.remove('open');
+    return;
+  }
 
   try {
     if (t.dataset.approve) {

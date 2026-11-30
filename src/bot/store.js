@@ -345,6 +345,73 @@ async function logMessage({ waId, direction, type, body, raw }) {
   }
 }
 
+/**
+ * One row per customer for the Inbox list: who they are, what they last
+ * said, and how many messages are in the thread.
+ *
+ * The name comes from their most recent order, because that is the only
+ * place WhatsApp gives us a profile name we have stored.
+ */
+async function conversationList(limit = 100) {
+  const { rows } = await query(
+    `SELECT m.wa_id,
+            MAX(m.created_at)                                   AS last_at,
+            COUNT(*)                                            AS message_count,
+            (SELECT body FROM message_log x
+              WHERE x.wa_id = m.wa_id
+              ORDER BY x.created_at DESC LIMIT 1)               AS last_body,
+            (SELECT direction FROM message_log x
+              WHERE x.wa_id = m.wa_id
+              ORDER BY x.created_at DESC LIMIT 1)               AS last_direction,
+            (SELECT customer_name FROM orders o
+              WHERE o.customer_wa = m.wa_id AND o.customer_name IS NOT NULL
+              ORDER BY o.created_at DESC LIMIT 1)               AS customer_name,
+            (SELECT state FROM conversations c WHERE c.wa_id = m.wa_id) AS state
+       FROM message_log m
+      WHERE m.wa_id IS NOT NULL
+      GROUP BY m.wa_id
+      ORDER BY last_at DESC
+      LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+/** The full thread with one customer, oldest first, as it reads on a phone. */
+async function conversationMessages(waId, limit = 300) {
+  const { rows } = await query(
+    `SELECT id, direction, type, body, raw, created_at
+       FROM message_log
+      WHERE wa_id = $1
+      ORDER BY created_at ASC
+      LIMIT $2`,
+    [waId, limit]
+  );
+
+  // Pull the media id out so the dashboard can show the actual image
+  // through our own /api/media proxy.
+  return rows.map((r) => {
+    let mediaId = null;
+    if (r.raw && typeof r.raw === 'object') {
+      const r2 = r.raw;
+      mediaId =
+        r2.mediaId ||
+        (r2.image && r2.image.id) ||
+        (r2.document && r2.document.id) ||
+        (r2.audio && r2.audio.id) ||
+        null;
+    }
+    return {
+      id: r.id,
+      direction: r.direction,
+      type: r.type,
+      body: r.body,
+      mediaId,
+      createdAt: r.created_at,
+    };
+  });
+}
+
 module.exports = {
   getSetting,
   setSetting,
@@ -367,5 +434,7 @@ module.exports = {
   saveConversation,
   dailySummary,
   logMessage,
+  conversationList,
+  conversationMessages,
   makeReference,
 };

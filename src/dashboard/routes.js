@@ -203,6 +203,28 @@ router.post('/api/orders/:id/reject', async (req, res, next) => {
 });
 
 /**
+ * The Inbox: every customer who has ever written in, newest first.
+ */
+router.get('/api/conversations', async (req, res, next) => {
+  try {
+    res.json({ conversations: await store.conversationList(100) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** One full thread, oldest message first. */
+router.get('/api/conversations/:waId', async (req, res, next) => {
+  try {
+    const waId = String(req.params.waId).replace(/[^\d]/g, '');
+    if (!waId) return res.status(400).json({ error: 'Not a valid WhatsApp number' });
+    res.json({ waId, messages: await store.conversationMessages(waId, 300) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * Serves an inbound payment screenshot.
  *
  * Meta's media files are not public - fetching one needs the access

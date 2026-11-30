@@ -18,7 +18,7 @@ const { config } = require('../config');
 const store = require('./store');
 const wa = require('../meta/client');
 const M = require('./messages');
-const { understand, transcribe } = require('../ai/understand');
+const { understand, transcribe, speak } = require('../ai/understand');
 const { alertNewPayment } = require('../alerts/notify');
 
 // Prefix used on interactive list row ids, e.g. "loc_42".
@@ -68,6 +68,30 @@ async function sendGreetingAudio(waId) {
     audioCache = { url: null, mediaId: null, uploadedAt: 0 };
   }
   return sent.ok;
+}
+
+/**
+ * Replies by voice when the customer wrote by voice, otherwise by text.
+ *
+ * Only conversational replies are ever spoken. Anything carrying a price,
+ * a reference code, payment details or a map link always goes as text,
+ * because a customer cannot copy a number out of an audio clip.
+ *
+ * If speech or the upload fails we send the text instead - never silence.
+ */
+async function say(waId, text, asVoice) {
+  if (asVoice) {
+    const spoken = await speak(text);
+    if (spoken.ok) {
+      const upload = await wa.uploadMedia(spoken.buffer, 'reply.ogg', 'audio/ogg');
+      if (upload.ok) {
+        const sent = await wa.sendAudioById(waId, upload.id);
+        if (sent.ok) return sent;
+      }
+    }
+    console.warn(`[flow] voice reply to ${waId} failed, sending text instead`);
+  }
+  return wa.sendText(waId, text);
 }
 
 /** Shows the list of boxes still for sale. */
@@ -247,7 +271,10 @@ async function handleMessage(payload) {
   // ---- voice notes: transcribe, then treat as text
   let text = payload.text || payload.listReplyTitle || '';
 
-  if (payload.type === 'audio' || payload.type === 'voice') {
+  // Someone who speaks to us gets spoken replies back.
+  const byVoice = payload.type === 'audio' || payload.type === 'voice';
+
+  if (byVoice) {
     const media = await wa.downloadMedia(payload.mediaId);
     if (media.ok) {
       const t = await transcribe(media.buffer);
@@ -255,7 +282,7 @@ async function handleMessage(payload) {
       console.log(`[flow] transcribed voice from ${waId}: "${text}"`);
     }
     if (!text) {
-      await wa.sendText(waId, M.genericFallback());
+      await say(waId, M.genericFallback(), true);
       await store.saveConversation(waId, 'browsing', {}, '[unreadable voice note]');
       return;
     }
@@ -272,10 +299,10 @@ async function handleMessage(payload) {
     case 'greeting': {
       const businessName = await store.getSetting('business_name', 'Mystery Box');
       const audioSent = await sendGreetingAudio(waId);
-      // If there is no voice note yet, send the text welcome so the
-      // customer is never met with silence.
+      // If there is no voice note yet, send the welcome instead - spoken
+      // if they spoke to us, written otherwise. Never silence.
       if (!audioSent) {
-        await wa.sendText(waId, M.greeting(businessName));
+        await say(waId, M.greeting(businessName), byVoice);
       }
       const shown = await showLocations(waId);
       state = shown.state;
@@ -315,12 +342,12 @@ async function handleMessage(payload) {
 
     case 'help': {
       const businessName = await store.getSetting('business_name', 'Mystery Box');
-      await wa.sendText(waId, reply || M.help(businessName));
+      await say(waId, reply || M.help(businessName), byVoice);
       break;
     }
 
     default: {
-      await wa.sendText(waId, reply || M.genericFallback());
+      await say(waId, reply || M.genericFallback(), byVoice);
       break;
     }
   }

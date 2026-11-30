@@ -142,4 +142,31 @@ async function understand(text, locations) {
   }
 }
 
-module.exports = { understand, transcribe, keywordIntent };
+/**
+ * Turns a reply into speech, so a customer who sent a voice note gets a
+ * voice note back instead of a wall of text.
+ *
+ * opus in an ogg container is what WhatsApp treats as a real voice note;
+ * anything else arrives as a file attachment.
+ */
+async function speak(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return { ok: false };
+
+  try {
+    const res = await client.audio.speech.create({
+      model: config.openai.ttsModel,
+      voice: config.openai.ttsVoice,
+      input: clean.slice(0, 4000),
+      response_format: 'opus',
+    });
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (!buffer.length) return { ok: false };
+    return { ok: true, buffer };
+  } catch (err) {
+    console.error('[ai] speech failed:', err.message);
+    return { ok: false };
+  }
+}
+
+module.exports = { understand, transcribe, speak, keywordIntent };

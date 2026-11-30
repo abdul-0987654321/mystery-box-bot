@@ -48,6 +48,42 @@ function describeError(err) {
   return err.message;
 }
 
+/**
+ * A short readable version of what we just sent, for the Inbox.
+ * Required lazily so this file and the store can import each other freely.
+ */
+function outgoingSummary(payload) {
+  if (payload.type === 'text') return (payload.text && payload.text.body) || '';
+  if (payload.type === 'audio') return '[voice note]';
+  if (payload.type === 'template') {
+    return `[template: ${payload.template && payload.template.name}]`;
+  }
+  if (payload.type === 'interactive') {
+    const body = payload.interactive && payload.interactive.body;
+    return (body && body.text) || '[menu]';
+  }
+  return `[${payload.type}]`;
+}
+
+function logOutgoing(payload) {
+  try {
+    // Lazy require avoids a load-order cycle, and logging must never
+    // be able to break an actual send.
+    const store = require('../bot/store');
+    store
+      .logMessage({
+        waId: payload.to,
+        direction: 'out',
+        type: payload.type,
+        body: outgoingSummary(payload),
+        raw: payload,
+      })
+      .catch(() => {});
+  } catch (err) {
+    /* ignore */
+  }
+}
+
 async function send(payload, label) {
   try {
     const res = await http.post(messagesUrl(), {
@@ -55,6 +91,7 @@ async function send(payload, label) {
       recipient_type: 'individual',
       ...payload,
     });
+    logOutgoing(payload);
     return { ok: true, data: res.data };
   } catch (err) {
     const reason = describeError(err);
