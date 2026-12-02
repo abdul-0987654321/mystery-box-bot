@@ -75,7 +75,7 @@ async function transcribe(buffer, filename = 'voice.ogg') {
 async function understand(text, locations) {
   const fallback = keywordIntent(text, locations);
 
-  if (!text || !text.trim()) return { ...fallback, reply: null };
+  if (!text || !text.trim()) return { ...fallback, language: 'English', reply: null };
 
   const menu = locations
     .map((l, i) => `${i + 1}. id=${l.id} name="${l.name}"${l.area ? ` area="${l.area}"` : ''} price=${l.price}`)
@@ -89,7 +89,9 @@ async function understand(text, locations) {
     menu,
     '',
     'Reply with JSON only, no prose:',
-    '{"intent":"<one of: ' + INTENTS.join(' | ') + '>","locationId":<number or null>,"reply":<short English sentence or null>}',
+    '{"intent":"<one of: ' + INTENTS.join(' | ') + '>","locationId":<number or null>,' +
+      '"language":"<the language the customer wrote in, in English, e.g. English, Urdu, Dutch, Arabic>",' +
+      '"reply":<short sentence in the customer\'s own language, or null>}',
     '',
     'Rules:',
     '- "pick_location" only when the customer clearly chooses one of the boxes above. Put its id in locationId.',
@@ -98,8 +100,11 @@ async function understand(text, locations) {
     '- "greeting" for hello/hi/salam and other openings.',
     '- "help" when they are confused or asking how this works.',
     '- "other" for anything else.',
-    '- Set "reply" ONLY for intent "other" or "help": one short, friendly English sentence answering them.',
-    '  For every other intent set reply to null, because the bot sends its own fixed message.',
+    '- Set "reply" ONLY for intent "other" or "help": one short, friendly sentence answering them,',
+    '  written in the SAME language they used. For every other intent set reply to null,',
+    '  because the bot sends its own fixed message.',
+    '- "language" is always the language of the customer\'s message, named in English.',
+    '  Roman Urdu counts as Urdu. If you cannot tell, say English.',
     '- Never invent a box, a price or a location that is not listed above.',
   ].join('\n');
 
@@ -123,7 +128,7 @@ async function understand(text, locations) {
     let locationId = null;
     if (intent === 'pick_location') {
       const id = Number(parsed.locationId);
-      locationId = locations.some((l) => l.id === id) ? id : fallback.locationId;
+      locationId = locations.some((l) => Number(l.id) === id) ? id : fallback.locationId;
     }
 
     // If the model said "pick_location" but gave no id we can trust,
@@ -134,11 +139,52 @@ async function understand(text, locations) {
     return {
       intent: finalIntent,
       locationId,
+      language:
+        typeof parsed.language === 'string' && parsed.language.trim()
+          ? parsed.language.trim()
+          : 'English',
       reply: typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : null,
     };
   } catch (err) {
     console.error('[ai] understand failed, using keyword fallback:', err.message);
-    return { ...fallback, reply: null };
+    return { ...fallback, language: 'English', reply: null };
+  }
+}
+
+/**
+ * Translates one of the bot's own messages into the customer's language.
+ *
+ * Formatting has to survive: WhatsApp *bold* markers, line breaks, map
+ * links, reference codes and amounts must come back untouched.
+ */
+async function translate(text, language) {
+  try {
+    const res = await client.chat.completions.create({
+      model: config.openai.model,
+      temperature: 0,
+      max_tokens: 700,
+      messages: [
+        {
+          role: 'system',
+          content: [
+            `Translate the user's message into ${language}.`,
+            'Return ONLY the translation, with no quotes, notes or explanation.',
+            'Keep every line break exactly as it is.',
+            'Keep *asterisks* around the same words - they are WhatsApp bold markers.',
+            'Never translate or alter: URLs, reference codes, numbers, amounts,',
+            'currency codes, account numbers, emoji, or the business name.',
+            'If the text is already in that language, return it unchanged.',
+          ].join(' '),
+        },
+        { role: 'user', content: String(text).slice(0, 3000) },
+      ],
+    });
+
+    const out = (res.choices[0].message.content || '').trim();
+    return out ? { ok: true, text: out } : { ok: false, text: '' };
+  } catch (err) {
+    console.error(`[ai] translation to ${language} failed:`, err.message);
+    return { ok: false, text: '' };
   }
 }
 
@@ -169,4 +215,4 @@ async function speak(text) {
   }
 }
 
-module.exports = { understand, transcribe, speak, keywordIntent };
+module.exports = { understand, transcribe, speak, translate, keywordIntent };

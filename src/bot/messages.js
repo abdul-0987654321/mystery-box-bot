@@ -27,18 +27,45 @@ module.exports = {
     `We have ${count} ${count === 1 ? 'box' : 'boxes'} available right now.\n` +
     `Reply with the number of the one you want.`,
 
+  priceMenuBody: (count) =>
+    `Boxes are hidden around the city at ${count} different prices.\n` +
+    `Pick a price and we will show you where those boxes are.`,
+
+  priceMenuFallback: (tiers) =>
+    `Choose a price:\n\n` +
+    tiers
+      .map((t, i) => {
+        const boxes = Number(t.boxes);
+        return `${i + 1}. ${money(t.price)} - ${boxes} ${boxes === 1 ? 'box' : 'boxes'}`;
+      })
+      .join('\n') +
+    `\n\nReply with the number of the price you want.`,
+
+  // The rough pins. These are a short walk from the real spot, so the
+  // customer can judge the area without being able to skip paying.
+  // Numbered from the full list, not the filtered one, so these numbers
+  // always match the rows in the menu that follows.
+  previewPins: (locations) =>
+    `Roughly where these boxes are:\n\n` +
+    locations
+      .map((l, i) => (l.preview_maps_url ? `${i + 1}. ${l.name}\n${l.preview_maps_url}` : null))
+      .filter(Boolean)
+      .join('\n\n') +
+    `\n\nThe exact spot is a short walk from the pin, and we send it to you once your payment is confirmed.`,
+
   menuFallback: (locations) =>
     `Available boxes:\n\n` +
     locations.map((l, i) => `${i + 1}. ${l.name}${l.area ? ` (${l.area})` : ''} - ${money(l.price)}`).join('\n') +
     `\n\nReply with the number of the one you want.`,
 
+  // The reference code is deliberately not shown to the customer - it is
+  // the owner's own handle on the order, and he reads it in the dashboard.
+  // It is still available as {reference} if he ever wants it back.
   reserved: (location, reference, paymentDetails, minutes) =>
     `Great choice: *${location.name}*\n` +
     `Amount: *${money(location.price)}*\n\n` +
     `This box is now reserved for you for ${minutes} minutes.\n\n` +
     `*Payment details*\n${paymentDetails}\n\n` +
-    `*Your reference code: ${reference}*\n` +
-    `Please write this code in the payment notes.\n\n` +
     `After paying, send the payment screenshot here in this chat.`,
 
   alreadyReserved: (location) =>

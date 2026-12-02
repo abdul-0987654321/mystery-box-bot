@@ -117,7 +117,7 @@ router.get('/api/locations', async (req, res, next) => {
 
 router.post('/api/locations', async (req, res, next) => {
   try {
-    const { name, area, price, maps_url } = req.body || {};
+    const { name, area, price, maps_url, preview_maps_url, photo_url } = req.body || {};
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Name is required' });
@@ -127,7 +127,16 @@ router.post('/api/locations', async (req, res, next) => {
       return res.status(400).json({ error: 'Price must be a number above zero' });
     }
     if (!maps_url || !/^https?:\/\//i.test(String(maps_url))) {
-      return res.status(400).json({ error: 'Maps link must start with http' });
+      return res.status(400).json({ error: 'Exact maps link must start with http' });
+    }
+    // Both optional, but a typo here would send customers nowhere.
+    for (const [label, value] of [
+      ['Public maps link', preview_maps_url],
+      ['Photo link', photo_url],
+    ]) {
+      if (value && String(value).trim() && !/^https?:\/\//i.test(String(value))) {
+        return res.status(400).json({ error: `${label} must start with http` });
+      }
     }
 
     const created = await store.createLocation({
@@ -135,6 +144,8 @@ router.post('/api/locations', async (req, res, next) => {
       area: area ? String(area).trim() : null,
       price: amount,
       maps_url: String(maps_url).trim(),
+      preview_maps_url: preview_maps_url ? String(preview_maps_url).trim() : null,
+      photo_url: photo_url ? String(photo_url).trim() : null,
     });
     res.json(created);
   } catch (err) {
@@ -246,13 +257,23 @@ router.get('/api/media/:id', async (req, res, next) => {
   }
 });
 
+const SETTING_KEYS = [
+  'business_name',
+  'payment_details',
+  'greeting_audio_url',
+  'payment_image_url',
+  'msg_greeting',
+  'msg_menu_body',
+  'msg_reserved',
+  'msg_screenshot_received',
+  'msg_approved',
+];
+
 router.get('/api/settings', async (req, res, next) => {
   try {
-    res.json({
-      business_name: await store.getSetting('business_name', ''),
-      payment_details: await store.getSetting('payment_details', ''),
-      greeting_audio_url: await store.getSetting('greeting_audio_url', ''),
-    });
+    const out = {};
+    for (const key of SETTING_KEYS) out[key] = await store.getSetting(key, '');
+    res.json(out);
   } catch (err) {
     next(err);
   }
@@ -260,7 +281,7 @@ router.get('/api/settings', async (req, res, next) => {
 
 router.post('/api/settings', async (req, res, next) => {
   try {
-    const allowed = ['business_name', 'payment_details', 'greeting_audio_url'];
+    const allowed = SETTING_KEYS;
     for (const key of allowed) {
       if (req.body && req.body[key] !== undefined) {
         await store.setSetting(key, String(req.body[key]));

@@ -1,0 +1,122 @@
+'use strict';
+
+/**
+ * Wording the owner controls, and the language the customer gets it in.
+ *
+ * Two layers sit between bot/messages.js and the customer:
+ *
+ *   1. Override - if the owner has typed his own wording into Settings,
+ *      that is used instead of the built-in text. Placeholders in curly
+ *      braces are filled in; anything unrecognised is left alone, so a
+ *      stray brace never breaks a message.
+ *
+ *   2. Language - if the customer wrote in something other than English,
+ *      the message is translated before it goes out. Translations are
+ *      cached, so the same sentence is never paid for twice.
+ */
+
+const store = require('./store');
+const M = require('./messages');
+const { translate } = require('../ai/understand');
+
+/**
+ * Settings key -> the placeholders that key understands. Shown in the
+ * dashboard so the owner knows what he can use in his own wording.
+ */
+const PLACEHOLDERS = {
+  msg_greeting: ['business'],
+  msg_menu_body: ['count'],
+  msg_reserved: ['box', 'amount', 'minutes', 'payment', 'reference'],
+  msg_screenshot_received: [],
+  msg_approved: ['box', 'area', 'maps'],
+};
+
+function fill(template, vars) {
+  return String(template).replace(/\{(\w+)\}/g, (whole, key) =>
+    vars[key] === undefined || vars[key] === null ? whole : String(vars[key])
+  );
+}
+
+/** The owner's wording if he set any, otherwise the built-in text. */
+async function override(key, vars, fallback) {
+  const custom = await store.getSetting(key, '');
+  return custom && custom.trim() ? fill(custom, vars) : fallback;
+}
+
+/* ------------------------------------------------------------- messages */
+
+async function greeting(business) {
+  return override('msg_greeting', { business }, M.greeting(business));
+}
+
+async function menuBody(count) {
+  return override('msg_menu_body', { count }, M.menuBody(count));
+}
+
+async function reserved(location, reference, payment, minutes) {
+  return override(
+    'msg_reserved',
+    {
+      box: location.name,
+      amount: M.money(location.price),
+      minutes,
+      payment,
+      reference,
+    },
+    M.reserved(location, reference, payment, minutes)
+  );
+}
+
+async function screenshotReceived() {
+  return override('msg_screenshot_received', {}, M.screenshotReceived());
+}
+
+async function approved(location) {
+  return override(
+    'msg_approved',
+    {
+      box: location.name,
+      area: location.area || '',
+      maps: location.maps_url,
+    },
+    M.approved(location)
+  );
+}
+
+/* ------------------------------------------------------------- language */
+
+// text+language -> translated text. Bounded so a long-running process
+// cannot grow this without limit.
+const cache = new Map();
+const CACHE_MAX = 500;
+
+/**
+ * Puts a message into the customer's own language.
+ *
+ * English and unknown languages pass straight through. A failed
+ * translation returns the English, which is always better than nothing.
+ */
+async function inLanguage(text, language) {
+  const lang = (language || '').trim();
+  if (!text || !lang || /^(en|eng|english)$/i.test(lang)) return text;
+
+  const key = `${lang}::${text}`;
+  if (cache.has(key)) return cache.get(key);
+
+  const out = await translate(text, lang);
+  const result = out.ok && out.text ? out.text : text;
+
+  if (cache.size >= CACHE_MAX) cache.clear();
+  cache.set(key, result);
+  return result;
+}
+
+module.exports = {
+  PLACEHOLDERS,
+  greeting,
+  menuBody,
+  reserved,
+  screenshotReceived,
+  approved,
+  inLanguage,
+};

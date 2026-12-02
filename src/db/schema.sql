@@ -17,6 +17,15 @@ CREATE TABLE IF NOT EXISTS locations (
 
 CREATE INDEX IF NOT EXISTS locations_status_idx ON locations (status);
 
+-- A box has TWO pins.
+--   preview_maps_url  the rough spot, shown to anyone browsing. It sits a
+--                     short walk from the real one, so it tells a customer
+--                     which part of town the box is in without giving it away.
+--   maps_url          the exact pin. Only ever sent after a payment is approved.
+-- photo_url goes out with the exact pin so the customer knows what to look for.
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS preview_maps_url TEXT;
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS photo_url        TEXT;
+
 CREATE TABLE IF NOT EXISTS orders (
   id               SERIAL PRIMARY KEY,
   location_id      INTEGER     NOT NULL REFERENCES locations (id) ON DELETE RESTRICT,
@@ -62,6 +71,11 @@ CREATE TABLE IF NOT EXISTS conversations (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- The language this customer writes in, remembered so that the approval
+-- message - which the owner triggers hours later from the dashboard -
+-- still goes out in the language the customer actually speaks.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS language TEXT;
+
 -- Free-form settings the client can edit from the dashboard,
 -- so changing bank details never needs a redeploy.
 CREATE TABLE IF NOT EXISTS settings (
@@ -73,7 +87,16 @@ CREATE TABLE IF NOT EXISTS settings (
 INSERT INTO settings (key, value) VALUES
   ('payment_details', 'Please set your payment details in the dashboard.'),
   ('greeting_audio_url', ''),
-  ('business_name', 'Mystery Box')
+  ('business_name', 'Mystery Box'),
+  -- A picture of the account details, sent alongside the payment message.
+  ('payment_image_url', ''),
+  -- Wording the owner can change without a redeploy. Empty means
+  -- "use the built-in text". Placeholders are listed in bot/messages.js.
+  ('msg_greeting', ''),
+  ('msg_menu_body', ''),
+  ('msg_reserved', ''),
+  ('msg_screenshot_received', ''),
+  ('msg_approved', '')
 ON CONFLICT (key) DO NOTHING;
 
 -- Every inbound/outbound message, for debugging and for proof of what was sent.

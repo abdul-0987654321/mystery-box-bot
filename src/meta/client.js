@@ -184,6 +184,25 @@ async function sendAudioById(to, mediaId, spokenText) {
 }
 
 /**
+ * Sends a picture by its public URL - the payment details image and the
+ * photo of a box location. Meta fetches the file itself, so the URL has
+ * to be reachable from the internet, not a private link.
+ */
+async function sendImageByUrl(to, url, caption, label) {
+  return send(
+    {
+      to,
+      type: 'image',
+      image: { link: url, ...(caption ? { caption: String(caption).slice(0, 1024) } : {}) },
+    },
+    'sendImage',
+    // What the Inbox shows for this message. There is no media id on an
+    // image sent by link, so without a label the bubble would be blank.
+    caption || label || 'Picture'
+  );
+}
+
+/**
  * Approved template. The only way to message a number that has NOT
  * written to us in the last 24 hours, which is why the owner alert
  * uses it.
@@ -266,6 +285,7 @@ module.exports = {
   sendText,
   sendList,
   sendAudioById,
+  sendImageByUrl,
   sendTemplate,
   uploadMedia,
   downloadMedia,

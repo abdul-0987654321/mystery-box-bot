@@ -27,14 +27,35 @@ async function setSetting(key, value) {
 
 // --------------------------------------------------------------- locations
 
-async function availableLocations(limit = 10) {
+/**
+ * Boxes still for sale. Pass a price to get only the boxes at that price,
+ * which is what the customer sees after picking a price from the menu.
+ */
+async function availableLocations(limit = 10, price = null) {
+  const where = price === null ? '' : 'AND price = $2';
+  const params = price === null ? [limit] : [limit, price];
   const { rows } = await query(
-    `SELECT id, name, area, price, maps_url, status
+    `SELECT id, name, area, price, maps_url, preview_maps_url, photo_url, status
        FROM locations
-      WHERE status = 'available'
+      WHERE status = 'available' ${where}
       ORDER BY id
       LIMIT $1`,
-    [limit]
+    params
+  );
+  return rows;
+}
+
+/**
+ * The distinct prices that still have a box behind them, cheapest first.
+ * This is the first menu the customer sees: pick a price, then a spot.
+ */
+async function availablePrices() {
+  const { rows } = await query(
+    `SELECT price, COUNT(*)::int AS boxes
+       FROM locations
+      WHERE status = 'available'
+      GROUP BY price
+      ORDER BY price`
   );
   return rows;
 }
@@ -55,17 +76,19 @@ async function getLocation(id) {
   return rows[0] || null;
 }
 
-async function createLocation({ name, area, price, maps_url }) {
+async function createLocation({ name, area, price, maps_url, preview_maps_url, photo_url }) {
   const { rows } = await query(
-    `INSERT INTO locations (name, area, price, maps_url)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [name, area || null, price, maps_url]
+    `INSERT INTO locations (name, area, price, maps_url, preview_maps_url, photo_url)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [name, area || null, price, maps_url, preview_maps_url || null, photo_url || null]
   );
   return rows[0];
 }
 
 async function updateLocation(id, fields) {
-  const allowed = ['name', 'area', 'price', 'maps_url', 'status'];
+  const allowed = [
+    'name', 'area', 'price', 'maps_url', 'preview_maps_url', 'photo_url', 'status',
+  ];
   const sets = [];
   const values = [];
   for (const key of allowed) {
@@ -313,6 +336,22 @@ async function saveConversation(waId, state, data, lastMessage) {
 
 // ------------------------------------------------------------------- stats
 
+/** Remembers which language this customer writes in. */
+async function rememberLanguage(waId, language) {
+  if (!language) return;
+  await query(
+    `INSERT INTO conversations (wa_id, language) VALUES ($1, $2)
+     ON CONFLICT (wa_id) DO UPDATE SET language = EXCLUDED.language`,
+    [waId, language]
+  );
+}
+
+/** What language to answer this customer in. English when unknown. */
+async function conversationLanguage(waId) {
+  const { rows } = await query('SELECT language FROM conversations WHERE wa_id = $1', [waId]);
+  return (rows[0] && rows[0].language) || 'English';
+}
+
 async function dailySummary() {
   const { rows } = await query(
     `SELECT
@@ -436,6 +475,7 @@ module.exports = {
   getSetting,
   setSetting,
   availableLocations,
+  availablePrices,
   allLocations,
   getLocation,
   createLocation,
@@ -452,6 +492,8 @@ module.exports = {
   expireStaleReservations,
   getConversation,
   saveConversation,
+  rememberLanguage,
+  conversationLanguage,
   dailySummary,
   logMessage,
   attachTranscript,

@@ -154,6 +154,19 @@
   }
   .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 
+  .warn-text { color: var(--wait); }
+  /* A hint that introduces a whole panel needs room before the first field. */
+  .panel > .hint:first-of-type { margin-bottom: 18px; }
+  .sicon { display: none; }
+  @media (max-width: 600px) {
+    .sword { display: none; }
+    .sicon { display: inline; font-size: 15px; }
+  }
+  .keys {
+    font-weight: 400; color: var(--muted); font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
   /* ---- inbox ---- */
   .inbox { padding: 0; overflow: hidden; display: grid; grid-template-columns: 292px 1fr; }
   .inbox-list { border-right: 1px solid var(--line); max-height: 560px; overflow-y: auto; }
@@ -278,6 +291,7 @@
 
   <div class="bar">
     <h1 id="title">Mystery Box</h1>
+    <button class="quiet" id="sound" aria-pressed="true" title="Play a sound when a payment arrives">Sound on</button>
     <button class="quiet" id="refresh" aria-label="Refresh">Refresh</button>
     <button class="quiet" id="logout">Log out</button>
   </div>
@@ -313,11 +327,23 @@
           <input id="price" type="number" min="1" inputmode="numeric" placeholder="Amount to charge">
         </div>
         <div>
-          <label for="maps">Google Maps link</label>
-          <input id="maps" placeholder="Paste the map link" autocomplete="off">
+          <label for="previewMaps">Public map link</label>
+          <input id="previewMaps" placeholder="The rough spot, shown before paying" autocomplete="off">
+        </div>
+        <div>
+          <label for="maps">Exact map link</label>
+          <input id="maps" placeholder="The real spot, sent after approval" autocomplete="off">
+        </div>
+        <div>
+          <label for="photo">Photo link</label>
+          <input id="photo" placeholder="Optional picture of the spot" autocomplete="off">
         </div>
       </div>
-      <p class="hint">The map link is only sent after you approve a payment. Customers never see it before that.</p>
+      <p class="hint">
+        Two pins per box. The public one goes out with the menu, so pick a point a short
+        walk away &mdash; close enough to show the area, far enough that nobody finds the box
+        without paying. The exact pin and the photo are sent only after you approve a payment.
+      </p>
       <button id="add" style="margin-top:14px">Add box</button>
     </div>
 
@@ -352,13 +378,43 @@
 
       <label for="paymentDetails">Payment details</label>
       <textarea id="paymentDetails" placeholder="Exactly as customers should see it, one detail per line"></textarea>
-      <p class="hint">Sent to a customer once they pick a box, along with their reference code.</p>
+      <p class="hint">Sent to a customer as soon as they pick a box.</p>
+
+      <label for="paymentImage">Picture of your payment details</label>
+      <input id="paymentImage" placeholder="Direct link to an image">
+      <p class="hint">Sent straight after the payment message. Easier to copy an account number from than text.</p>
 
       <label for="audioUrl">Greeting voice note</label>
       <input id="audioUrl" placeholder="Direct link to an audio file">
       <p class="hint">Leave empty to send a written greeting instead.</p>
 
       <button id="save" style="margin-top:16px">Save settings</button>
+    </div>
+
+    <div class="panel">
+      <h3>Your own wording</h3>
+      <p class="hint" style="margin-top:0">
+        Leave a box empty to keep the standard message. Words in curly brackets are
+        filled in automatically &mdash; keep them exactly as they are. Whatever you write
+        is translated into the customer's language before it is sent.
+      </p>
+
+      <label for="msgGreeting">Welcome message <span class="keys">{business}</span></label>
+      <textarea id="msgGreeting" placeholder="Standard welcome message"></textarea>
+
+      <label for="msgMenuBody">Above the box list <span class="keys">{count}</span></label>
+      <textarea id="msgMenuBody" placeholder="Standard list message"></textarea>
+
+      <label for="msgReserved">Payment message <span class="keys">{box} {amount} {minutes} {payment} {reference}</span></label>
+      <textarea id="msgReserved" placeholder="Standard payment message"></textarea>
+
+      <label for="msgScreenshot">After a screenshot arrives</label>
+      <textarea id="msgScreenshot" placeholder="Standard thank you message"></textarea>
+
+      <label for="msgApproved">When you approve a payment <span class="keys">{box} {area} {maps}</span></label>
+      <textarea id="msgApproved" placeholder="Standard approval message"></textarea>
+
+      <button id="saveMessages" style="margin-top:16px">Save wording</button>
     </div>
   </section>
 
@@ -418,9 +474,75 @@ document.querySelectorAll('[role="tab"]').forEach((btn) => {
 });
 
 /* ---- counts ---- */
+/* ---- the bell ----
+   A payment sitting unapproved means a customer is waiting, so the owner
+   gets a sound rather than having to watch the screen. Two short tones,
+   generated here so there is no audio file to host or load. */
+let soundOn = true;
+try { soundOn = localStorage.getItem('mb_sound') !== 'off'; } catch (err) { /* private window */ }
+
+let audio = null;
+function unlockAudio() {
+  // Browsers only allow sound after the person has interacted with the
+  // page, so the context is created on their first click.
+  if (audio) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (Ctx) audio = new Ctx();
+}
+document.addEventListener('click', unlockAudio, { once: true });
+document.addEventListener('keydown', unlockAudio, { once: true });
+
+function bell() {
+  if (!soundOn || !audio) return;
+  try {
+    if (audio.state === 'suspended') audio.resume();
+    [0, 0.22].forEach((delay, i) => {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = i === 0 ? 880 : 1175;
+      const start = audio.currentTime + delay;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    });
+  } catch (err) { /* sound is never worth breaking the page for */ }
+}
+
+function paintSoundButton() {
+  const b = document.getElementById('sound');
+  // Words on a wide screen, a bell on a phone, where the header is tight.
+  b.innerHTML = soundOn
+    ? '<span class="sword">Sound on</span><span class="sicon">&#128276;</span>'
+    : '<span class="sword">Sound off</span><span class="sicon">&#128277;</span>';
+  b.setAttribute('aria-label', soundOn ? 'Sound on' : 'Sound off');
+  b.setAttribute('aria-pressed', String(soundOn));
+}
+
+document.getElementById('sound').addEventListener('click', () => {
+  soundOn = !soundOn;
+  try { localStorage.setItem('mb_sound', soundOn ? 'on' : 'off'); } catch (err) { /* ignore */ }
+  paintSoundButton();
+  unlockAudio();
+  if (soundOn) bell();
+});
+paintSoundButton();
+
+// null until the first load, so opening the page with work already
+// waiting does not set the bell off.
+let lastPending = null;
+
 async function loadCounts() {
   const s = await api('/summary');
   if (!s) return;
+
+  const pending = Number(s.pending) || 0;
+  if (lastPending !== null && pending > lastPending) bell();
+  lastPending = pending;
+
   document.getElementById('counts').innerHTML = [
     [s.pending, 'Waiting', Number(s.pending) > 0],
     [s.available, 'Boxes left', false],
@@ -488,7 +610,11 @@ async function loadBoxes() {
     <div class="row-main">
       <b>${esc(l.name)}</b>
       <small>${esc(l.area || '')}${l.area ? ' · ' : ''}${money(l.price)} ·
-        <a href="${esc(l.maps_url)}" target="_blank" rel="noopener">map</a></small>
+        <a href="${esc(l.maps_url)}" target="_blank" rel="noopener">exact pin</a>${
+          l.preview_maps_url
+            ? ` · <a href="${esc(l.preview_maps_url)}" target="_blank" rel="noopener">public pin</a>`
+            : ' · <span class="warn-text">no public pin</span>'
+        }${l.photo_url ? ' · photo' : ''}</small>
     </div>
     <span class="tag ${esc(l.status)}">${esc(l.status)}</span>
     <div class="row-act">
@@ -597,6 +723,12 @@ async function loadSettings() {
   document.getElementById('businessName').value = s.business_name || '';
   document.getElementById('paymentDetails').value = s.payment_details || '';
   document.getElementById('audioUrl').value = s.greeting_audio_url || '';
+  document.getElementById('paymentImage').value = s.payment_image_url || '';
+  document.getElementById('msgGreeting').value = s.msg_greeting || '';
+  document.getElementById('msgMenuBody').value = s.msg_menu_body || '';
+  document.getElementById('msgReserved').value = s.msg_reserved || '';
+  document.getElementById('msgScreenshot').value = s.msg_screenshot_received || '';
+  document.getElementById('msgApproved').value = s.msg_approved || '';
   if (s.business_name) {
     document.getElementById('title').innerHTML =
       esc(s.business_name) + ' <span>admin</span>';
@@ -676,11 +808,14 @@ document.getElementById('add').addEventListener('click', async (e) => {
     area: document.getElementById('area').value,
     price: document.getElementById('price').value,
     maps_url: document.getElementById('maps').value,
+    preview_maps_url: document.getElementById('previewMaps').value,
+    photo_url: document.getElementById('photo').value,
   };
   try {
     e.target.disabled = true;
     await api('/locations', { method: 'POST', body: JSON.stringify(body) });
-    ['name', 'area', 'price', 'maps'].forEach((id) => { document.getElementById(id).value = ''; });
+    ['name', 'area', 'price', 'maps', 'previewMaps', 'photo']
+      .forEach((id) => { document.getElementById(id).value = ''; });
     flash('Box added and live on WhatsApp.');
     await loadAll();
   } catch (err) {
@@ -696,8 +831,27 @@ document.getElementById('save').addEventListener('click', async (e) => {
       business_name: document.getElementById('businessName').value,
       payment_details: document.getElementById('paymentDetails').value,
       greeting_audio_url: document.getElementById('audioUrl').value,
+      payment_image_url: document.getElementById('paymentImage').value,
     })});
     flash('Settings saved.');
+    await loadSettings();
+  } catch (err) {
+    flash(err.message, false);
+  }
+  e.target.disabled = false;
+});
+
+document.getElementById('saveMessages').addEventListener('click', async (e) => {
+  try {
+    e.target.disabled = true;
+    await api('/settings', { method: 'POST', body: JSON.stringify({
+      msg_greeting: document.getElementById('msgGreeting').value,
+      msg_menu_body: document.getElementById('msgMenuBody').value,
+      msg_reserved: document.getElementById('msgReserved').value,
+      msg_screenshot_received: document.getElementById('msgScreenshot').value,
+      msg_approved: document.getElementById('msgApproved').value,
+    })});
+    flash('Wording saved. New messages use it straight away.');
     await loadSettings();
   } catch (err) {
     flash(err.message, false);
