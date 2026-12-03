@@ -286,6 +286,20 @@ async function rejectOrder(id, reason) {
 }
 
 /**
+ * Lets a customer give up the box they are holding, so they can pick a
+ * different one instead of waiting out the reservation.
+ */
+async function cancelOwnOrder(waId) {
+  const live = await liveOrderFor(waId);
+  if (!live) return { ok: false, reason: 'no_order' };
+
+  const result = await rejectOrder(live.id, 'cancelled by the customer');
+  if (!result.ok) return result;
+
+  return { ok: true, order: result.order, location: { name: live.location_name } };
+}
+
+/**
  * Releases boxes whose reservation ran out without a payment screenshot.
  * Returns the expired orders so the customer can be told.
  */
@@ -335,6 +349,42 @@ async function saveConversation(waId, state, data, lastMessage) {
 }
 
 // ------------------------------------------------------------------- stats
+
+/**
+ * Claims a webhook message id, returning false if it was already taken.
+ *
+ * Meta retries anything it thinks failed, so the same message can arrive
+ * two or three times. Whoever inserts the row first does the work; the
+ * rest return false and are dropped. The insert is atomic, so two copies
+ * arriving at the same moment cannot both win.
+ *
+ * Without a message id we have nothing to compare, so it is allowed
+ * through rather than silently dropped.
+ */
+async function claimMessage(messageId) {
+  if (!messageId) return true;
+  try {
+    const { rows } = await query(
+      `INSERT INTO handled_messages (message_id) VALUES ($1)
+       ON CONFLICT (message_id) DO NOTHING
+       RETURNING message_id`,
+      [messageId]
+    );
+    return rows.length > 0;
+  } catch (err) {
+    // A failure here must not silence the bot - better a rare double
+    // reply than no reply at all.
+    console.error('[store] could not claim message id:', err.message);
+    return true;
+  }
+}
+
+/** Keeps the dedupe table from growing forever. */
+async function forgetOldMessages(days = 3) {
+  await query(`DELETE FROM handled_messages WHERE seen_at < now() - ($1 || ' days')::interval`, [
+    String(days),
+  ]);
+}
 
 /** Remembers which language this customer writes in. */
 async function rememberLanguage(waId, language) {
@@ -489,11 +539,14 @@ module.exports = {
   getOrder,
   approveOrder,
   rejectOrder,
+  cancelOwnOrder,
   expireStaleReservations,
   getConversation,
   saveConversation,
   rememberLanguage,
   conversationLanguage,
+  claimMessage,
+  forgetOldMessages,
   dailySummary,
   logMessage,
   attachTranscript,

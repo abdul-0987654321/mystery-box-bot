@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS conversations (
 -- still goes out in the language the customer actually speaks.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS language TEXT;
 
+-- Meta guarantees a webhook is delivered at least once, not exactly
+-- once. A slow reply - and a cold Render instance takes close to a
+-- minute - makes it retry, and the customer gets every answer twice.
+-- Each message id is claimed here before it is acted on.
+CREATE TABLE IF NOT EXISTS handled_messages (
+  message_id  TEXT PRIMARY KEY,
+  seen_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS handled_messages_seen_idx ON handled_messages (seen_at);
+
 -- Free-form settings the client can edit from the dashboard,
 -- so changing bank details never needs a redeploy.
 CREATE TABLE IF NOT EXISTS settings (

@@ -72,10 +72,19 @@ module.exports = {
     `Sorry, *${location.name}* was just taken by someone else. ` +
     `Reply with "list" to see what is still available.`,
 
+  // No reference code here either - the customer never needs it, and
+  // a way out matters more, or they are stuck until the hold expires.
   alreadyHaveOrder: (location, reference, minutes) =>
-    `You already have *${location.name}* reserved (reference ${reference}).\n\n` +
+    `You already have *${location.name}* reserved.\n\n` +
     `Please send the payment screenshot here. ` +
-    `The reservation holds for ${minutes} minutes from when you picked it.`,
+    `The reservation holds for ${minutes} minutes from when you picked it.\n\n` +
+    `Want a different box instead? Reply *CANCEL* and you can choose again.`,
+
+  cancelled: (location) =>
+    `*${location.name}* has been released. 👍\n\nHere is what is available now.`,
+
+  nothingToCancel: () =>
+    `You do not have a box reserved right now, so there is nothing to cancel.`,
 
   screenshotReceived: () =>
     `Thank you - payment screenshot received. ✅\n\n` +

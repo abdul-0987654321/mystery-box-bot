@@ -16,7 +16,9 @@ const { config } = require('../config');
 
 const client = new OpenAI({ apiKey: config.openai.apiKey });
 
-const INTENTS = ['greeting', 'show_locations', 'pick_location', 'payment_info', 'help', 'other'];
+const INTENTS = [
+  'greeting', 'show_locations', 'pick_location', 'payment_info', 'cancel', 'help', 'other',
+];
 
 /**
  * Cheap keyword fallback, also used when OpenAI fails.
@@ -49,21 +51,49 @@ function keywordIntent(text, locations) {
   if (/(account|bank|pay|payment|easypaisa|jazzcash|number|iban|transfer)/.test(t)) {
     return { intent: 'payment_info', locationId: null };
   }
+  if (/^(cancel|cancle|cancell|stop|change box|mansookh)\b/.test(t)) {
+    return { intent: 'cancel', locationId: null };
+  }
 
   return { intent: 'other', locationId: null };
 }
 
+/** ISO codes Whisper returns, as the names the rest of the code uses. */
+const LANGUAGE_NAMES = {
+  en: 'English', ur: 'Urdu', hi: 'Hindi', ar: 'Arabic', nl: 'Dutch',
+  de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese',
+  tr: 'Turkish', fa: 'Persian', ps: 'Pashto', pa: 'Punjabi', bn: 'Bengali',
+  id: 'Indonesian', ms: 'Malay', ru: 'Russian', zh: 'Chinese', ja: 'Japanese',
+  ko: 'Korean', tl: 'Filipino', sw: 'Swahili', so: 'Somali',
+};
+
+/**
+ * Turns a voice note into text, and reports which language it heard.
+ *
+ * The language comes from Whisper rather than from reading the
+ * transcript afterwards, because it listens to the actual speech. A
+ * transcript of Urdu is very easily mistaken for Hindi on the page.
+ */
 async function transcribe(buffer, filename = 'voice.ogg') {
   try {
     const file = new File([buffer], filename, { type: 'audio/ogg' });
     const res = await client.audio.transcriptions.create({
       file,
       model: config.openai.transcribeModel,
+      response_format: 'verbose_json',
     });
-    return { ok: true, text: (res.text || '').trim() };
+
+    const code = String(res.language || '').toLowerCase();
+    // Whisper answers with either a code or a full name depending on
+    // the model, so accept both.
+    const named =
+      LANGUAGE_NAMES[code] ||
+      (code ? code.charAt(0).toUpperCase() + code.slice(1) : '');
+
+    return { ok: true, text: (res.text || '').trim(), language: named || '' };
   } catch (err) {
     console.error('[ai] transcription failed:', err.message);
-    return { ok: false, text: '' };
+    return { ok: false, text: '', language: '' };
   }
 }
 
@@ -72,10 +102,31 @@ async function transcribe(buffer, filename = 'voice.ogg') {
  * @param {Array}  locations   [{ id, name, area, price }] - the live menu
  * @returns {{intent: string, locationId: number|null, reply: string|null}}
  */
-async function understand(text, locations) {
+/**
+ * Hindi and Urdu are one spoken language, and speech recognition moves
+ * between the two labels freely - the same Urdu voice note comes back
+ * as Hindi one time and Urdu the next. For SPEECH we settle on Urdu,
+ * which both speakers understand when it is read aloud.
+ *
+ * Typed messages are left alone: someone who writes in Devanagari reads
+ * Devanagari, and answering them in Urdu script would be useless.
+ */
+function settleSpokenLanguage(language) {
+  return /^hindi$/i.test(String(language || '').trim()) ? 'Urdu' : language;
+}
+
+/**
+ * @param {string} text             what the customer wrote or said
+ * @param {Array}  locations        the live menu
+ * @param {string} [spokenLanguage] what Whisper heard, for a voice note.
+ *   Trusted over the model's own guess, which only sees the transcript.
+ */
+async function understand(text, locations, spokenLanguage) {
   const fallback = keywordIntent(text, locations);
 
-  if (!text || !text.trim()) return { ...fallback, language: 'English', reply: null };
+  if (!text || !text.trim()) {
+    return { ...fallback, language: spokenLanguage || 'English', reply: null };
+  }
 
   const menu = locations
     .map((l, i) => `${i + 1}. id=${l.id} name="${l.name}"${l.area ? ` area="${l.area}"` : ''} price=${l.price}`)
@@ -97,6 +148,7 @@ async function understand(text, locations) {
     '- "pick_location" only when the customer clearly chooses one of the boxes above. Put its id in locationId.',
     '- "show_locations" when they ask what is available, or ask to see the list again.',
     '- "payment_info" when they ask where or how to pay.',
+    '- "cancel" when they want to give up the box they reserved, or change to a different one.',
     '- "greeting" for hello/hi/salam and other openings.',
     '- "help" when they are confused or asking how this works.',
     '- "other" for anything else.',
@@ -139,15 +191,17 @@ async function understand(text, locations) {
     return {
       intent: finalIntent,
       locationId,
+      // Whisper listened to the speech; the model only read the words.
       language:
-        typeof parsed.language === 'string' && parsed.language.trim()
+        spokenLanguage ||
+        (typeof parsed.language === 'string' && parsed.language.trim()
           ? parsed.language.trim()
-          : 'English',
+          : 'English'),
       reply: typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : null,
     };
   } catch (err) {
     console.error('[ai] understand failed, using keyword fallback:', err.message);
-    return { ...fallback, language: 'English', reply: null };
+    return { ...fallback, language: spokenLanguage || 'English', reply: null };
   }
 }
 
@@ -215,4 +269,11 @@ async function speak(text) {
   }
 }
 
-module.exports = { understand, transcribe, speak, translate, keywordIntent };
+module.exports = {
+  understand,
+  transcribe,
+  speak,
+  translate,
+  settleSpokenLanguage,
+  keywordIntent,
+};

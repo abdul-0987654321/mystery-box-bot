@@ -19,7 +19,7 @@ const store = require('./store');
 const wa = require('../meta/client');
 const M = require('./messages');
 const T = require('./text');
-const { understand, transcribe, speak } = require('../ai/understand');
+const { understand, transcribe, speak, settleSpokenLanguage } = require('../ai/understand');
 const { alertNewPayment } = require('../alerts/notify');
 
 // Prefixes used on interactive list row ids, e.g. "loc_42", "tier_500".
@@ -379,18 +379,21 @@ async function handleMessage(payload) {
 
   // Someone who speaks to us gets spoken replies back.
   const byVoice = payload.type === 'audio' || payload.type === 'voice';
+  let heard = '';
 
   if (byVoice) {
     const media = await wa.downloadMedia(payload.mediaId);
     if (media.ok) {
       const t = await transcribe(media.buffer);
       text = t.text;
-      console.log(`[flow] transcribed voice from ${waId}: "${text}"`);
+      heard = settleSpokenLanguage(t.language);
+      console.log(`[flow] heard ${heard || 'unknown'} from ${waId}: "${text}"`);
       // Put the words on the log row so the Inbox reads like a real chat.
       await store.attachTranscript(waId, payload.messageId, text);
     }
     if (!text) {
-      const known = await store.conversationLanguage(waId);
+      const known = heard || (await store.conversationLanguage(waId));
+      if (heard) await store.rememberLanguage(waId, heard);
       await say(waId, M.genericFallback(), true, known);
       await store.saveConversation(waId, 'browsing', {}, '[unreadable voice note]');
       return;
@@ -398,7 +401,7 @@ async function handleMessage(payload) {
   }
 
   const locations = await store.availableLocations(10);
-  const { intent, locationId, language, reply } = await understand(text, locations);
+  const { intent, locationId, language, reply } = await understand(text, locations, heard);
 
   // Remembered now, so the approval message hours later is in the same
   // language even though the owner triggers it from the dashboard.
@@ -455,6 +458,20 @@ async function handleMessage(payload) {
       } else {
         await say(waId, M.paymentInfoNoOrder(), byVoice, language);
       }
+      break;
+    }
+
+    case 'cancel': {
+      const released = await store.cancelOwnOrder(waId);
+      if (!released.ok) {
+        await say(waId, M.nothingToCancel(), byVoice, language);
+        const shown = await showPrices(waId, language);
+        state = shown.state;
+        break;
+      }
+      await say(waId, M.cancelled(released.location), byVoice, language);
+      const shown = await showPrices(waId, language);
+      state = shown.state;
       break;
     }
 

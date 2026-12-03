@@ -163,6 +163,14 @@ router.post('/whatsapp', async (req, res) => {
         if (!msg.waId) continue;
 
         try {
+          // Meta delivers at least once, so the same message can turn up
+          // again. Only the first copy is answered.
+          const fresh = await store.claimMessage(msg.messageId);
+          if (!fresh) {
+            console.log(`[webhook] ignoring repeat delivery of ${msg.messageId}`);
+            continue;
+          }
+
           await store.logMessage({
             waId: msg.waId,
             direction: 'in',
