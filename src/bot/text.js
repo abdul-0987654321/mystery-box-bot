@@ -17,7 +17,7 @@
 
 const store = require('./store');
 const M = require('./messages');
-const { translate } = require('../ai/understand');
+const { translate, translateLines } = require('../ai/understand');
 
 /**
  * Settings key -> the placeholders that key understands. Shown in the
@@ -161,8 +161,41 @@ async function inLanguage(text, language) {
   return out.text;
 }
 
+/**
+ * The batch version of inLanguage, for menu rows. Cached per string so
+ * a second customer in the same language costs nothing.
+ */
+async function manyInLanguage(lines, language) {
+  const lang = (language || '').trim();
+  if (!lines.length || !lang || /^(en|eng|english)$/i.test(lang)) return lines;
+
+  const out = lines.slice();
+  const missing = [];
+  lines.forEach((line, i) => {
+    if (!line) return;
+    const hit = cache.get(`${lang}::${line}`);
+    if (hit) out[i] = hit;
+    else missing.push(i);
+  });
+
+  if (!missing.length) return out;
+
+  const res = await translateLines(missing.map((i) => lines[i]), lang);
+  if (!res.ok) return out;
+
+  missing.forEach((lineIndex, k) => {
+    const translated = res.lines[k];
+    if (!translated) return;
+    out[lineIndex] = translated;
+    if (cache.size >= CACHE_MAX) cache.clear();
+    cache.set(`${lang}::${lines[lineIndex]}`, translated);
+  });
+  return out;
+}
+
 module.exports = {
   PLACEHOLDERS,
+  manyInLanguage,
   nativeName,
   offeredLanguages,
   defaultLanguage,

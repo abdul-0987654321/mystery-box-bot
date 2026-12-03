@@ -295,6 +295,54 @@ async function understand(text, locations, spokenLanguage) {
 }
 
 /**
+ * Translates a batch of short strings in one call.
+ *
+ * A menu has a name and an area for every row. Translating them one at
+ * a time would be ten round trips for one message, so they go together
+ * and come back as an array of the same length. Anything else and the
+ * originals are kept, because a menu with the rows shuffled or missing
+ * is far worse than a menu in English.
+ */
+async function translateLines(lines, language) {
+  const input = lines.map((l) => String(l == null ? '' : l));
+  if (!input.length) return { ok: true, lines: input };
+
+  try {
+    const res = await client.chat.completions.create({
+      model: config.openai.model,
+      temperature: 0,
+      max_tokens: 1200,
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content: [
+            `Translate each string in "lines" into ${language}.`,
+            'Reply with JSON only: {"lines":[...]}, the same number of items, same order.',
+            'Translate place descriptions and ordinary words.',
+            'Leave untouched: numbers, prices, currency codes, URLs and reference codes.',
+            'Proper place names may be written in the target script where that is natural.',
+            'An empty string stays an empty string.',
+          ].join(' '),
+        },
+        { role: 'user', content: JSON.stringify({ lines: input }) },
+      ],
+    });
+
+    const parsed = JSON.parse(res.choices[0].message.content);
+    const out = parsed.lines;
+    if (!Array.isArray(out) || out.length !== input.length) {
+      console.warn(`[ai] batch translation to ${language} came back the wrong shape`);
+      return { ok: false, lines: input };
+    }
+    return { ok: true, lines: out.map((v, i) => (typeof v === 'string' && v ? v : input[i])) };
+  } catch (err) {
+    console.error(`[ai] batch translation to ${language} failed:`, err.message);
+    return { ok: false, lines: input };
+  }
+}
+
+/**
  * Translates one of the bot's own messages into the customer's language.
  *
  * Formatting has to survive: WhatsApp *bold* markers, line breaks, map
@@ -393,6 +441,7 @@ module.exports = {
   transcribe,
   speak,
   translate,
+  translateLines,
   settleSpokenLanguage,
   isSharedGreeting,
   keywordIntent,

@@ -153,6 +153,33 @@ async function sendList(to, { header, body, buttonText, rows }) {
 }
 
 /**
+ * Reply buttons - up to three, shown right under the message with
+ * nothing to open first. A list hides its options behind a button,
+ * which is one tap too many when there are only three to show.
+ *
+ * Meta's limits: 3 buttons, 20 characters per title, ids up to 256.
+ */
+async function sendButtons(to, { body, buttons }) {
+  return send(
+    {
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: String(body).slice(0, 1024) },
+        action: {
+          buttons: buttons.slice(0, 3).map((b) => ({
+            type: 'reply',
+            reply: { id: String(b.id).slice(0, 256), title: String(b.title).slice(0, 20) },
+          })),
+        },
+      },
+    },
+    'sendButtons'
+  );
+}
+
+/**
  * Uploads a file to Meta and returns its media id.
  * Audio uploaded as audio/ogg with opus is delivered as a true voice note;
  * other formats arrive as a playable attachment instead.
@@ -284,6 +311,7 @@ async function listPhoneNumbers(wabaId) {
 module.exports = {
   sendText,
   sendList,
+  sendButtons,
   sendAudioById,
   sendImageByUrl,
   sendTemplate,

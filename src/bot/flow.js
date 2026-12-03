@@ -41,23 +41,33 @@ async function askLanguage(waId, language) {
   const offered = await T.offeredLanguages();
   if (offered.length < 2) return false;
 
-  const rows = offered.map((name) => ({
-    id: `${LANG_PREFIX}${name}`,
-    title: T.nativeName(name),
-  }));
-
   // On first contact there is no language to use, so this is English.
   // When someone already in Urdu asks to change, it is in Urdu.
   const body = await T.inLanguage(M.languagePrompt(), language);
 
-  const list = await wa.sendList(waId, {
-    header: await T.inLanguage('Language', language),
-    body,
-    buttonText: await T.inLanguage('Choose', language),
-    rows,
-  });
+  // Three or fewer fit as reply buttons, which sit right under the
+  // message. A list would hide them behind a Choose button, which is
+  // one tap too many for something every customer has to do.
+  const sent =
+    offered.length <= 3
+      ? await wa.sendButtons(waId, {
+          body,
+          buttons: offered.map((name) => ({
+            id: `${LANG_PREFIX}${name}`,
+            title: T.nativeName(name),
+          })),
+        })
+      : await wa.sendList(waId, {
+          header: await T.inLanguage('Language', language),
+          body,
+          buttonText: await T.inLanguage('Choose', language),
+          rows: offered.map((name) => ({
+            id: `${LANG_PREFIX}${name}`,
+            title: T.nativeName(name),
+          })),
+        });
 
-  if (!list.ok) {
+  if (!sent.ok) {
     await wa.sendText(
       waId,
       `${body}\n\n` + offered.map((n, i) => `${i + 1}. ${T.nativeName(n)}`).join('\n')
@@ -156,18 +166,21 @@ async function showPrices(waId, language) {
     return showLocations(waId, language, tiers[0].price);
   }
 
-  // "available" is the one word on this menu worth translating; the
-  // prices and counts read the same in any language.
-  const availableWord = await T.inLanguage('available', language);
+  // The whole line is translated, not just the one word in it. The
+  // price itself stays as written - a number reads the same anywhere.
+  const counts = await T.manyInLanguage(
+    tiers.map((t) => {
+      const boxes = Number(t.boxes);
+      return `${boxes} ${boxes === 1 ? 'box' : 'boxes'} available`;
+    }),
+    language
+  );
 
-  const rows = tiers.map((t) => {
-    const boxes = Number(t.boxes);
-    return {
-      id: `${TIER_PREFIX}${t.price}`,
-      title: M.money(t.price),
-      description: `${boxes} ${boxes === 1 ? 'box' : 'boxes'} ${availableWord}`,
-    };
-  });
+  const rows = tiers.map((t, i) => ({
+    id: `${TIER_PREFIX}${t.price}`,
+    title: M.money(t.price),
+    description: counts[i],
+  }));
 
   const list = await wa.sendList(waId, {
     header: await T.inLanguage('Choose a price', language),
@@ -198,15 +211,27 @@ async function showLocations(waId, language, price = null) {
     return { state: 'browsing', locations };
   }
 
-  if (locations.some((l) => l.preview_maps_url)) {
-    await say(waId, M.previewPins(locations), false, language);
+  const named = await T.manyInLanguage(locations.map((l) => l.name), language);
+  const shown = locations.map((l, i) => ({ ...l, name: named[i] || l.name }));
+
+  if (shown.some((l) => l.preview_maps_url)) {
+    await say(waId, M.previewPins(shown), false, language);
   }
 
-  const rows = locations.map((l, i) => ({
-    id: `${ROW_PREFIX}${l.id}`,
-    title: `${i + 1}. ${l.name}`,
-    description: `${l.area ? l.area + ' - ' : ''}${M.money(l.price)}`,
-  }));
+  // The names and landmarks are content, not labels, so they are
+  // translated too - an Urdu menu with English place descriptions in
+  // it is only half translated.
+  const areas = await T.manyInLanguage(locations.map((l) => l.area || ''), language);
+
+  const rows = locations.map((l, i) => {
+    const name = named[i] || l.name;
+    const area = areas[i] || '';
+    return {
+      id: `${ROW_PREFIX}${l.id}`,
+      title: `${i + 1}. ${name}`,
+      description: `${area ? area + ' - ' : ''}${M.money(l.price)}`,
+    };
+  });
 
   const list = await wa.sendList(waId, {
     header: await T.inLanguage('Available boxes', language),
