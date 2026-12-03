@@ -143,7 +143,7 @@ async function transcribe(buffer, filename = 'voice.ogg') {
       LANGUAGE_NAMES[code] ||
       (code ? code.charAt(0).toUpperCase() + code.slice(1) : '');
 
-    return { ok: true, text, language: named || '' };
+    return { ok: true, text, language: named || '', duration: res.duration };
   } catch (err) {
     console.error('[ai] transcription failed:', err.message);
     return { ok: false, text: '', language: '' };
@@ -156,13 +156,14 @@ async function transcribe(buffer, filename = 'voice.ogg') {
  * @returns {{intent: string, locationId: number|null, reply: string|null}}
  */
 /**
- * Hindi and Urdu are one spoken language, and speech recognition moves
- * between the two labels freely - the same Urdu voice note comes back
- * as Hindi one time and Urdu the next. For SPEECH we settle on Urdu,
- * which both speakers understand when it is read aloud.
+ * Hindi is never answered in Hindi here - it is answered in Urdu.
  *
- * Typed messages are left alone: someone who writes in Devanagari reads
- * Devanagari, and answering them in Urdu script would be useless.
+ * The two are one spoken language, and recognition moves between the
+ * labels freely: the same Urdu voice note comes back as Hindi one time
+ * and Urdu the next, and a transcript of Urdu speech is often written
+ * out in Devanagari. This business has no Hindi customers, so treating
+ * every Hindi reading as Urdu removes the only confusion that matters
+ * and costs nothing. Every other language is detected normally.
  */
 function settleSpokenLanguage(language) {
   return /^hindi$/i.test(String(language || '').trim()) ? 'Urdu' : language;
@@ -251,11 +252,12 @@ async function understand(text, locations, spokenLanguage) {
       intent: finalIntent,
       locationId,
       // Whisper listened to the speech; the model only read the words.
-      language:
+      language: settleSpokenLanguage(
         spokenLanguage ||
-        (typeof parsed.language === 'string' && parsed.language.trim()
-          ? parsed.language.trim()
-          : 'English'),
+          (typeof parsed.language === 'string' && parsed.language.trim()
+            ? parsed.language.trim()
+            : 'English')
+      ),
       reply: typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : null,
     };
   } catch (err) {

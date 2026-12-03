@@ -425,9 +425,9 @@ async function handleMessage(payload) {
     return;
   }
 
-  // ---- first contact: settle the language rather than guessing it.
-  //      A default set by the owner wins - most businesses serve one
-  //      language and a menu in front of every customer is friction.
+  // ---- first contact. Normally nothing happens here: the language is
+  //      worked out from what they write. The owner can set a default,
+  //      or a menu, but both are off unless he turns them on.
   if (!(await store.languageChosen(waId))) {
     const fallback = await T.defaultLanguage();
     if (fallback) {
@@ -444,6 +444,7 @@ async function handleMessage(payload) {
   // Someone who speaks to us gets spoken replies back.
   const byVoice = payload.type === 'audio' || payload.type === 'voice';
   let heard = '';
+  let shortClip = false;
 
   if (byVoice) {
     const media = await wa.downloadMedia(payload.mediaId);
@@ -451,6 +452,9 @@ async function handleMessage(payload) {
       const t = await transcribe(media.buffer);
       text = t.text;
       heard = settleSpokenLanguage(t.language);
+      // A couple of seconds of "salam" sounds the same in half a dozen
+      // languages. Too short to be evidence of anything.
+      shortClip = typeof t.duration === 'number' && t.duration < 3;
       console.log(`[flow] heard ${heard || 'unknown'} from ${waId}: "${text}"`);
       // Put the words on the log row so the Inbox reads like a real chat.
       await store.attachTranscript(waId, payload.messageId, text);
@@ -472,16 +476,19 @@ async function handleMessage(payload) {
   // they ask to change it. Re-detecting on every message is what made
   // one short "salam" flip the whole conversation into another
   // language. Without a language menu set up, detection still rules.
-  const offered = await T.offeredLanguages();
-  const settled = offered.length >= 2 && (await store.languageChosen(waId));
-
   // Read before anything is written, so "change my language" can tell
   // whether they actually named a different one.
   const previous = await store.conversationLanguage(waId);
+  const known = await store.languageChosen(waId);
+
+  // Once a customer picked from the menu, that choice holds. And a clip
+  // too short to identify never overrules a language already in use.
+  const offered = await T.offeredLanguages();
+  const pinned = offered.length >= 2 && known;
 
   let language = detected.language;
-  if (settled && intent !== 'change_language') {
-    language = await store.conversationLanguage(waId);
+  if (intent !== 'change_language' && known && (pinned || shortClip)) {
+    language = previous;
   }
 
   // Remembered now, so the approval message hours later is in the same
