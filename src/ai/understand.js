@@ -204,7 +204,7 @@ async function understand(text, locations, spokenLanguage) {
   const fallback = keywordIntent(text, locations);
 
   if (!text || !text.trim()) {
-    return { ...fallback, language: spokenLanguage || 'English', reply: null };
+    return { ...fallback, language: spokenLanguage || null, reply: null };
   }
 
   const menu = locations
@@ -277,17 +277,20 @@ async function understand(text, locations, spokenLanguage) {
       intent: finalIntent,
       locationId,
       // Whisper listened to the speech; the model only read the words.
-      language: settleSpokenLanguage(
-        spokenLanguage ||
-          (typeof parsed.language === 'string' && parsed.language.trim()
-            ? parsed.language.trim()
-            : 'English')
-      ),
+      // null means nothing could be told, which is not the same as
+      // English and must not be treated as it.
+      language:
+        settleSpokenLanguage(
+          spokenLanguage ||
+            (typeof parsed.language === 'string' && parsed.language.trim()
+              ? parsed.language.trim()
+              : '')
+        ) || null,
       reply: typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : null,
     };
   } catch (err) {
     console.error('[ai] understand failed, using keyword fallback:', err.message);
-    return { ...fallback, language: spokenLanguage || 'English', reply: null };
+    return { ...fallback, language: spokenLanguage || null, reply: null };
   }
 }
 
