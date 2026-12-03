@@ -25,6 +25,21 @@ CREATE INDEX IF NOT EXISTS locations_status_idx ON locations (status);
 -- photo_url goes out with the exact pin so the customer knows what to look for.
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS preview_maps_url TEXT;
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS photo_url        TEXT;
+-- Several photos per box, newest last. photo_url above is the old
+-- single-photo field and is still honoured when this is empty.
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS photo_urls JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- Pictures the owner uploads from the dashboard.
+--
+-- They live here rather than on disk because Render's disk is wiped on
+-- every deploy, and WhatsApp fetches these by URL, so they have to
+-- survive and be reachable without a login.
+CREATE TABLE IF NOT EXISTS images (
+  id          TEXT PRIMARY KEY,
+  mime        TEXT NOT NULL,
+  bytes       BYTEA NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS orders (
   id               SERIAL PRIMARY KEY,

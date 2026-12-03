@@ -5,6 +5,7 @@ const cookieParser = require('cookie-parser');
 const { config, validate } = require('./config');
 const webhook = require('./bot/webhook');
 const dashboard = require('./dashboard/routes');
+const store = require('./bot/store');
 const expireJob = require('./jobs/expireReservations');
 const { pool } = require('./db/pool');
 const { applySchema } = require('./db/migrate');
@@ -20,7 +21,8 @@ app.set('trust proxy', 1); // Render sits behind a proxy
 // the untouched buffer is kept for webhook.js to verify against.
 app.use(
   express.json({
-    limit: '2mb',
+    // Uploaded photos arrive as base64 inside JSON.
+    limit: '12mb',
     verify: (req, res, buf) => {
       req.rawBody = buf;
     },
@@ -61,6 +63,28 @@ app.get('/health', async (req, res) => {
 });
 
 app.get('/', (req, res) => res.redirect('/dashboard'));
+
+/**
+ * Uploaded pictures, served with no login.
+ *
+ * This has to be open: WhatsApp fetches the file itself to attach it
+ * to a message, and it arrives as an anonymous request. The ids are
+ * random, so an open route is not a browsable one.
+ */
+app.get('/i/:id', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[0-9a-f]{32}$/.test(id)) return res.status(404).end();
+
+  try {
+    const image = await store.getImage(id);
+    if (!image) return res.status(404).end();
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.type(image.mime).send(image.bytes);
+  } catch (err) {
+    console.error('[images] could not serve', id, err.message);
+    res.status(500).end();
+  }
+});
 
 app.use('/webhook', webhook);
 app.use('/dashboard', dashboard);

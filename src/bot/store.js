@@ -35,7 +35,7 @@ async function availableLocations(limit = 10, price = null) {
   const where = price === null ? '' : 'AND price = $2';
   const params = price === null ? [limit] : [limit, price];
   const { rows } = await query(
-    `SELECT id, name, area, price, maps_url, preview_maps_url, photo_url, status
+    `SELECT id, name, area, price, maps_url, preview_maps_url, photo_url, photo_urls, status
        FROM locations
       WHERE status = 'available' ${where}
       ORDER BY id
@@ -286,6 +286,44 @@ async function rejectOrder(id, reason) {
 }
 
 /**
+ * Stores an uploaded picture and returns the id it is served under.
+ *
+ * Ids are random rather than sequential: the serving route has no
+ * login on it, because WhatsApp has to be able to fetch the file, so
+ * the id is the only thing keeping it from being walked through.
+ */
+async function saveImage(buffer, mime) {
+  const id = crypto.randomBytes(16).toString('hex');
+  await query('INSERT INTO images (id, mime, bytes) VALUES ($1, $2, $3)', [id, mime, buffer]);
+  return id;
+}
+
+async function getImage(id) {
+  const { rows } = await query('SELECT mime, bytes FROM images WHERE id = $1', [id]);
+  return rows[0] || null;
+}
+
+/** Appends photos to a box, keeping the ones already there. */
+async function addLocationPhotos(id, urls) {
+  const { rows } = await query(
+    `UPDATE locations
+        SET photo_urls = photo_urls || $2::jsonb, updated_at = now()
+      WHERE id = $1
+      RETURNING *`,
+    [id, JSON.stringify(urls)]
+  );
+  return rows[0] || null;
+}
+
+/** Every photo on a box, old single field included. */
+function photosOf(location) {
+  const many = Array.isArray(location.photo_urls) ? location.photo_urls : [];
+  const all = many.filter((u) => typeof u === 'string' && u.trim());
+  if (!all.length && location.photo_url) all.push(location.photo_url);
+  return all;
+}
+
+/**
  * Lets a customer give up the box they are holding, so they can pick a
  * different one instead of waiting out the reservation.
  */
@@ -531,6 +569,10 @@ module.exports = {
   getSetting,
   setSetting,
   availableLocations,
+  saveImage,
+  getImage,
+  addLocationPhotos,
+  photosOf,
   availablePrices,
   allLocations,
   getLocation,

@@ -147,6 +147,13 @@ router.post('/api/locations', async (req, res, next) => {
       preview_maps_url: preview_maps_url ? String(preview_maps_url).trim() : null,
       photo_url: photo_url ? String(photo_url).trim() : null,
     });
+
+    // Photos uploaded on the form go on straight after it is created.
+    const photos = (req.body && req.body.photo_urls) || [];
+    if (Array.isArray(photos) && photos.length) {
+      const fresh = await store.addLocationPhotos(created.id, photos.slice(0, 10));
+      if (fresh) return res.json(fresh);
+    }
     res.json(created);
   } catch (err) {
     next(err);
@@ -208,6 +215,58 @@ router.post('/api/orders/:id/reject', async (req, res, next) => {
       return res.status(409).json({ error: 'This order is no longer awaiting approval' });
     }
     res.json({ ok: true, order: result.order });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+
+/**
+ * Takes an uploaded picture as base64 and returns the link to it.
+ *
+ * base64 inside JSON rather than a multipart form, so there is no
+ * upload library to add and nothing to configure. The browser shrinks
+ * each picture before sending, so these arrive small.
+ */
+router.post('/api/images', async (req, res, next) => {
+  try {
+    const { data, mime } = req.body || {};
+    if (!data) return res.status(400).json({ error: 'No image was sent' });
+    if (!IMAGE_TYPES.includes(mime)) {
+      return res.status(400).json({ error: 'Only JPG, PNG and WebP pictures can be used' });
+    }
+
+    const buffer = Buffer.from(String(data), 'base64');
+    if (!buffer.length) return res.status(400).json({ error: 'That picture could not be read' });
+    if (buffer.length > MAX_IMAGE_BYTES) {
+      return res.status(413).json({ error: 'That picture is too large, keep it under 6MB' });
+    }
+
+    const id = await store.saveImage(buffer, mime);
+    const base = config.publicUrl || '';
+    res.json({ url: `${base}/i/${id}`, id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Adds photos to a box without disturbing the ones already on it. */
+router.post('/api/locations/:id/photos', async (req, res, next) => {
+  try {
+    const urls = (req.body && req.body.urls) || [];
+    if (!Array.isArray(urls) || !urls.length) {
+      return res.status(400).json({ error: 'No photos were sent' });
+    }
+    for (const u of urls) {
+      if (typeof u !== 'string' || !/^https?:\/\//i.test(u)) {
+        return res.status(400).json({ error: 'Every photo link must start with http' });
+      }
+    }
+    const updated = await store.addLocationPhotos(Number(req.params.id), urls.slice(0, 10));
+    if (!updated) return res.status(404).json({ error: 'That box no longer exists' });
+    res.json(updated);
   } catch (err) {
     next(err);
   }

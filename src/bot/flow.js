@@ -370,11 +370,13 @@ async function deliverApproved(orderId) {
 
   await say(waId, await T.approved(result.location), false, language);
 
-  // The photo goes after the pin, so the customer knows what the spot
-  // looks like when they get there.
-  if (result.location.photo_url) {
-    const sent = await wa.sendImageByUrl(waId, result.location.photo_url, null, 'Photo of the location');
-    if (!sent.ok) console.warn(`[flow] photo for box #${result.location.id} failed: ${sent.error}`);
+  // The photos go after the pin, so the customer knows what the spot
+  // looks like when they get there. One failing does not stop the rest.
+  for (const url of store.photosOf(result.location).slice(0, 5)) {
+    const sent = await wa.sendImageByUrl(waId, url, null, 'Photo of the location');
+    if (!sent.ok) {
+      console.warn(`[flow] a photo for box #${result.location.id} failed: ${sent.error}`);
+    }
   }
   await store.saveConversation(result.order.customer_wa, 'done', {}, 'order approved');
   await store.logMessage({
