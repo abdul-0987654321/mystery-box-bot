@@ -74,6 +74,46 @@ const LANGUAGE_NAMES = {
  * transcript afterwards, because it listens to the actual speech. A
  * transcript of Urdu is very easily mistaken for Hindi on the page.
  */
+/**
+ * Things Whisper says when it hears nothing at all.
+ *
+ * It was trained on subtitled video, so silence and half-second taps
+ * come back as the phrases that end those videos - in whatever language
+ * it guessed. Taking one at face value makes the bot answer a question
+ * nobody asked, in a language nobody spoke.
+ */
+const NOT_SPEECH = [
+  /^شكرا\s*(لك|جزيلا)?\s*(على\s*(ال)?مشاهدة)?[.!]*$/i,
+  /^(thanks?|thank you)( (so|very) much)?( for watching)?[.!]*$/i,
+  /^(subtitles?|subs|captions?|translated)\b.*$/i,
+  /^(amara\.org|www\.|©)/i,
+  /^[\s.,!?\-–—…"'ـ]*$/,
+];
+
+function looksLikeSpeech(text, res) {
+  const clean = String(text || '').trim();
+  if (clean.length < 3) return false;
+  if (NOT_SPEECH.some((re) => re.test(clean))) return false;
+
+  // A tap on the microphone is not a sentence.
+  if (typeof res.duration === 'number' && res.duration < 1.1) return false;
+
+  // Whisper's own confidence that a segment held no speech at all.
+  const segments = Array.isArray(res.segments) ? res.segments : [];
+  if (segments.length) {
+    const probs = segments
+      .map((s) => s.no_speech_prob)
+      .filter((p) => typeof p === 'number');
+    if (probs.length) {
+      const worst = Math.max(...probs);
+      const mean = probs.reduce((a, b) => a + b, 0) / probs.length;
+      if (mean > 0.6 || (segments.length === 1 && worst > 0.6)) return false;
+    }
+  }
+
+  return true;
+}
+
 async function transcribe(buffer, filename = 'voice.ogg') {
   try {
     const file = new File([buffer], filename, { type: 'audio/ogg' });
@@ -83,6 +123,18 @@ async function transcribe(buffer, filename = 'voice.ogg') {
       response_format: 'verbose_json',
     });
 
+    const text = (res.text || '').trim();
+
+    if (!looksLikeSpeech(text, res)) {
+      console.warn(
+        `[ai] ignoring voice note with no real speech in it ` +
+        `(heard "${text.slice(0, 40)}", ${res.duration ?? '?'}s)`
+      );
+      // No language either: a guess from silence must not become the
+      // language the rest of the conversation is answered in.
+      return { ok: false, text: '', language: '' };
+    }
+
     const code = String(res.language || '').toLowerCase();
     // Whisper answers with either a code or a full name depending on
     // the model, so accept both.
@@ -90,7 +142,7 @@ async function transcribe(buffer, filename = 'voice.ogg') {
       LANGUAGE_NAMES[code] ||
       (code ? code.charAt(0).toUpperCase() + code.slice(1) : '');
 
-    return { ok: true, text: (res.text || '').trim(), language: named || '' };
+    return { ok: true, text, language: named || '' };
   } catch (err) {
     console.error('[ai] transcription failed:', err.message);
     return { ok: false, text: '', language: '' };
@@ -224,7 +276,9 @@ async function translate(text, language) {
             `Translate the user's message into ${language}.`,
             'Return ONLY the translation, with no quotes, notes or explanation.',
             'Keep every line break exactly as it is.',
-            'Keep *asterisks* around the same words - they are WhatsApp bold markers.',
+            'Asterisks are WhatsApp bold markers. Keep them around the same part of',
+            'the text, and never add a pair that is not in the original.',
+            'If the original has no asterisks, the translation must have none.',
             'Never translate or alter: URLs, reference codes, numbers, amounts,',
             'currency codes, account numbers, emoji, or the business name.',
             'If the text is already in that language, return it unchanged.',
@@ -234,8 +288,18 @@ async function translate(text, language) {
       ],
     });
 
-    const out = (res.choices[0].message.content || '').trim();
-    return out ? { ok: true, text: out } : { ok: false, text: '' };
+    let out = (res.choices[0].message.content || '').trim();
+    if (!out) return { ok: false, text: '' };
+
+    // Telling the model not to add bold is not enough on its own: it
+    // still decorates words it thinks are important. If the asterisks
+    // do not match the original, drop them. Losing bold is harmless;
+    // stray asterisks in the middle of a sentence look broken.
+    const before = (text.match(/\*/g) || []).length;
+    const after = (out.match(/\*/g) || []).length;
+    if (after !== before) out = out.replace(/\*/g, '');
+
+    return { ok: true, text: out };
   } catch (err) {
     console.error(`[ai] translation to ${language} failed:`, err.message);
     return { ok: false, text: '' };

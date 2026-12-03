@@ -394,8 +394,8 @@ async function handleMessage(payload) {
     if (!text) {
       const known = heard || (await store.conversationLanguage(waId));
       if (heard) await store.rememberLanguage(waId, heard);
-      await say(waId, M.genericFallback(), true, known);
-      await store.saveConversation(waId, 'browsing', {}, '[unreadable voice note]');
+      await say(waId, M.couldNotHear(), true, known);
+      await store.saveConversation(waId, 'browsing', {}, '[could not hear the voice note]');
       return;
     }
   }

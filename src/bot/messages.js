@@ -80,6 +80,10 @@ module.exports = {
     `The reservation holds for ${minutes} minutes from when you picked it.\n\n` +
     `Want a different box instead? Reply *CANCEL* and you can choose again.`,
 
+  couldNotHear: () =>
+    `Sorry, I could not hear anything in that voice note. 🎤\n\n` +
+    `Please record it again, or just type your message instead.`,
+
   cancelled: (location) =>
     `*${location.name}* has been released. 👍\n\nHere is what is available now.`,
 
