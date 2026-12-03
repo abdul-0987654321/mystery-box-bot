@@ -29,6 +29,8 @@ app.use(
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+const STARTED_AT = new Date().toISOString();
+
 // Render pings this to check the service is alive. It also reports which
 // parts are switched on, so setup can be checked from a browser.
 app.get('/health', async (req, res) => {
@@ -42,11 +44,19 @@ app.get('/health', async (req, res) => {
     ai: config.features.openai ? 'on' : 'off - OPENAI_API_KEY missing, using keyword matching',
     alerts: config.features.alerts ? 'on' : 'off - ALERT_NUMBERS empty',
   };
+  // Which build is actually running, so "is my fix live?" is a
+  // question the browser can answer instead of the Render dashboard.
+  const build = {
+    commit: (process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7),
+    startedAt: STARTED_AT,
+    upSeconds: Math.round((Date.now() - Date.parse(STARTED_AT)) / 1000),
+  };
+
   try {
     await pool.query('SELECT 1 FROM locations LIMIT 1');
-    res.json({ ok: true, db: 'up', features });
+    res.json({ ok: true, db: 'up', build, features });
   } catch (err) {
-    res.status(503).json({ ok: false, db: 'down', error: err.message, features });
+    res.status(503).json({ ok: false, db: 'down', error: err.message, build, features });
   }
 });
 
