@@ -380,6 +380,14 @@
       <textarea id="paymentDetails" placeholder="Exactly as customers should see it, one detail per line"></textarea>
       <p class="hint">Sent to a customer as soon as they pick a box.</p>
 
+      <label for="alertNumbers">Alert this number when a payment arrives</label>
+      <input id="alertNumbers" placeholder="Country code and number, no + sign">
+      <p class="hint">
+        For example 923001234567. Separate several with commas. This cannot be the
+        business's own WhatsApp number &mdash; WhatsApp will not deliver a message a
+        number sends to itself, so use a personal phone.
+      </p>
+
       <label for="paymentImage">Picture of your payment details</label>
       <input id="paymentImage" placeholder="Direct link to an image">
       <p class="hint">Sent straight after the payment message. Easier to copy an account number from than text.</p>
@@ -724,6 +732,7 @@ async function loadSettings() {
   document.getElementById('paymentDetails').value = s.payment_details || '';
   document.getElementById('audioUrl').value = s.greeting_audio_url || '';
   document.getElementById('paymentImage').value = s.payment_image_url || '';
+  document.getElementById('alertNumbers').value = s.alert_numbers || '';
   document.getElementById('msgGreeting').value = s.msg_greeting || '';
   document.getElementById('msgMenuBody').value = s.msg_menu_body || '';
   document.getElementById('msgReserved').value = s.msg_reserved || '';
@@ -832,6 +841,7 @@ document.getElementById('save').addEventListener('click', async (e) => {
       payment_details: document.getElementById('paymentDetails').value,
       greeting_audio_url: document.getElementById('audioUrl').value,
       payment_image_url: document.getElementById('paymentImage').value,
+      alert_numbers: document.getElementById('alertNumbers').value,
     })});
     flash('Settings saved.');
     await loadSettings();

@@ -90,6 +90,9 @@ INSERT INTO settings (key, value) VALUES
   ('business_name', 'Mystery Box'),
   -- A picture of the account details, sent alongside the payment message.
   ('payment_image_url', ''),
+  -- Where the new-payment alert goes. Not the business's own number:
+  -- WhatsApp will not deliver a message a number sends to itself.
+  ('alert_numbers', ''),
   -- Wording the owner can change without a redeploy. Empty means
   -- "use the built-in text". Placeholders are listed in bot/messages.js.
   ('msg_greeting', ''),
