@@ -315,7 +315,9 @@ async function translate(text, language, attempt = 1) {
             'If the original has no asterisks, the translation must have none.',
             'Never translate or alter: URLs, reference codes, numbers, amounts,',
             'currency codes, account numbers, emoji, or the business name.',
-            'If the text is already in that language, return it unchanged.',
+            attempt === 1
+              ? 'If the text is already in that language, return it unchanged.'
+              : 'The text IS in another language. Translate all of it. Returning it unchanged is wrong.',
           ].join(' '),
         },
         { role: 'user', content: String(text).slice(0, 3000) },
@@ -324,6 +326,14 @@ async function translate(text, language, attempt = 1) {
 
     let out = (res.choices[0].message.content || '').trim();
     if (!out) return { ok: false, text: '' };
+
+    // Sometimes the model hands the English straight back - a greeting
+    // that opens with a brand name and an emoji reads to it as already
+    // done. Ask again, once, without the clause that invites that.
+    if (attempt === 1 && out === String(text).trim()) {
+      console.warn(`[ai] ${language} translation came back unchanged, asking again`);
+      return translate(text, language, 2);
+    }
 
     // Telling the model not to add bold is not enough on its own: it
     // still decorates words it thinks are important. If the asterisks
