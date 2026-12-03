@@ -467,6 +467,10 @@ async function handleMessage(payload) {
   const offered = await T.offeredLanguages();
   const settled = offered.length >= 2 && (await store.languageChosen(waId));
 
+  // Read before anything is written, so "change my language" can tell
+  // whether they actually named a different one.
+  const previous = await store.conversationLanguage(waId);
+
   let language = detected.language;
   if (settled && intent !== 'change_language') {
     language = await store.conversationLanguage(waId);
@@ -531,6 +535,19 @@ async function handleMessage(payload) {
     }
 
     case 'change_language': {
+      // "I want to change my language" names no language to change to,
+      // so confirming the one they are already in is no answer. Offer
+      // the menu again instead.
+      if (!language || language === previous) {
+        if (await askLanguage(waId)) {
+          state = 'choosing_language';
+          break;
+        }
+        // No menu configured, so ask them to name one.
+        await say(waId, M.whichLanguage(), byVoice, previous);
+        break;
+      }
+
       await say(waId, M.languageSet(T.nativeName(language)), byVoice, language);
       const shown = await showPrices(waId, language);
       state = shown.state;
