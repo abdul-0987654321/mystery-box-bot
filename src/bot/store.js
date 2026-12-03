@@ -143,6 +143,34 @@ function makeReference() {
  * the transaction, and a partial unique index on orders is the final
  * backstop if two requests somehow arrive at the same instant.
  */
+/**
+ * Puts a box back on sale, properly.
+ *
+ * Setting the row to available on its own is not enough: an order
+ * still holding the box blocks every new reservation, so the box is
+ * advertised and then refused, over and over. Whatever is holding it
+ * is released first.
+ */
+async function releaseLocation(id) {
+  return withTransaction(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE orders SET status = 'expired', updated_at = now()
+        WHERE location_id = $1 AND status IN ('awaiting_payment', 'awaiting_approval')`,
+      [id]
+    );
+    if (rowCount) {
+      console.log(`[store] released ${rowCount} live order(s) still holding box #${id}`);
+    }
+
+    const { rows } = await client.query(
+      `UPDATE locations SET status = 'available', updated_at = now()
+        WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    return rows[0] || null;
+  });
+}
+
 /** The one-live-order-per-box index refusing a second one. */
 function isDuplicate(err) {
   return Boolean(
@@ -626,6 +654,7 @@ module.exports = {
   getLocation,
   createLocation,
   updateLocation,
+  releaseLocation,
   deleteLocation,
   reserveLocation,
   liveOrderFor,

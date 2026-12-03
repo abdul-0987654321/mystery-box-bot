@@ -162,7 +162,18 @@ router.post('/api/locations', async (req, res, next) => {
 
 router.patch('/api/locations/:id', async (req, res, next) => {
   try {
-    const updated = await store.updateLocation(Number(req.params.id), req.body || {});
+    const fields = req.body || {};
+
+    // "Make available" has to mean available. Changing only the row
+    // leaves whatever is holding the box in place, and the next
+    // customer to tap it is told it is taken.
+    if (fields.status === 'available' && Object.keys(fields).length === 1) {
+      const freed = await store.releaseLocation(Number(req.params.id));
+      if (!freed) return res.status(404).json({ error: 'Not found' });
+      return res.json(freed);
+    }
+
+    const updated = await store.updateLocation(Number(req.params.id), fields);
     if (!updated) return res.status(404).json({ error: 'Not found' });
     res.json(updated);
   } catch (err) {
