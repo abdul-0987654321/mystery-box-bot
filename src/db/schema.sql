@@ -103,6 +103,9 @@ INSERT INTO settings (key, value) VALUES
   -- Where the new-payment alert goes. Not the business's own number:
   -- WhatsApp will not deliver a message a number sends to itself.
   ('alert_numbers', ''),
+  -- Languages offered on first contact, in English, comma separated.
+  -- Empty means do not ask and work it out from what they write.
+  ('languages', 'English,Arabic,Urdu'),
   -- Wording the owner can change without a redeploy. Empty means
   -- "use the built-in text". Placeholders are listed in bot/messages.js.
   ('msg_greeting', ''),

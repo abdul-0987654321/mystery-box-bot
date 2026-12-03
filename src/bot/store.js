@@ -396,6 +396,12 @@ async function rememberLanguage(waId, language) {
   );
 }
 
+/** Has this customer's language been settled yet? */
+async function languageChosen(waId) {
+  const { rows } = await query('SELECT language FROM conversations WHERE wa_id = $1', [waId]);
+  return Boolean(rows[0] && rows[0].language);
+}
+
 /** What language to answer this customer in. English when unknown. */
 async function conversationLanguage(waId) {
   const { rows } = await query('SELECT language FROM conversations WHERE wa_id = $1', [waId]);
@@ -545,6 +551,7 @@ module.exports = {
   saveConversation,
   rememberLanguage,
   conversationLanguage,
+  languageChosen,
   claimMessage,
   forgetOldMessages,
   dailySummary,

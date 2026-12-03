@@ -380,6 +380,15 @@
       <textarea id="paymentDetails" placeholder="Exactly as customers should see it, one detail per line"></textarea>
       <p class="hint">Sent to a customer as soon as they pick a box.</p>
 
+      <label for="languages">Languages to offer</label>
+      <input id="languages" placeholder="English,Arabic,Urdu">
+      <p class="hint">
+        Written in English, separated by commas. A customer is asked once, on their
+        first message, and sees each one in its own script. Leave empty and the bot
+        works the language out on its own instead of asking &mdash; faster, but a short
+        greeting like "salam" is shared by several languages and can be read wrong.
+      </p>
+
       <label for="alertNumbers">Alert this number when a payment arrives</label>
       <input id="alertNumbers" placeholder="Country code and number, no + sign">
       <p class="hint">
@@ -733,6 +742,7 @@ async function loadSettings() {
   document.getElementById('audioUrl').value = s.greeting_audio_url || '';
   document.getElementById('paymentImage').value = s.payment_image_url || '';
   document.getElementById('alertNumbers').value = s.alert_numbers || '';
+  document.getElementById('languages').value = s.languages || '';
   document.getElementById('msgGreeting').value = s.msg_greeting || '';
   document.getElementById('msgMenuBody').value = s.msg_menu_body || '';
   document.getElementById('msgReserved').value = s.msg_reserved || '';
@@ -842,6 +852,7 @@ document.getElementById('save').addEventListener('click', async (e) => {
       greeting_audio_url: document.getElementById('audioUrl').value,
       payment_image_url: document.getElementById('paymentImage').value,
       alert_numbers: document.getElementById('alertNumbers').value,
+      languages: document.getElementById('languages').value,
     })});
     flash('Settings saved.');
     await loadSettings();

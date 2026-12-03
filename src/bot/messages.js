@@ -80,6 +80,14 @@ module.exports = {
     `The reservation holds for ${minutes} minutes from when you picked it.\n\n` +
     `Want a different box instead? Reply *CANCEL* and you can choose again.`,
 
+  // Shown once, before anything else, so the language is never guessed
+  // from a two second "salam" that four languages share.
+  languagePrompt: () =>
+    `Welcome! 🎁\n\nWhich language would you like to continue in?`,
+
+  languageSet: (native) =>
+    `Done. We will continue in ${native}.`,
+
   couldNotHear: () =>
     `Sorry, I could not hear anything in that voice note. 🎤\n\n` +
     `Please record it again, or just type your message instead.`,

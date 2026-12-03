@@ -25,6 +25,43 @@ const { alertNewPayment } = require('../alerts/notify');
 // Prefixes used on interactive list row ids, e.g. "loc_42", "tier_500".
 const ROW_PREFIX = 'loc_';
 const TIER_PREFIX = 'tier_';
+const LANG_PREFIX = 'lang_';
+
+/**
+ * Asks the customer which language to use, before anything else.
+ *
+ * Guessing from a greeting does not work: "assalam o alaikum" is shared
+ * by Urdu, Arabic, Hindi and Bengali, and two seconds of audio is not
+ * enough to tell them apart. Asking once removes the guess entirely.
+ *
+ * Returns false when the owner has not set up a language list, in which
+ * case the bot carries on detecting as before.
+ */
+async function askLanguage(waId) {
+  const offered = await T.offeredLanguages();
+  if (offered.length < 2) return false;
+
+  const rows = offered.map((name) => ({
+    id: `${LANG_PREFIX}${name}`,
+    title: T.nativeName(name),
+  }));
+
+  const list = await wa.sendList(waId, {
+    header: 'Language',
+    body: M.languagePrompt(),
+    buttonText: 'Choose',
+    rows,
+  });
+
+  if (!list.ok) {
+    await wa.sendText(
+      waId,
+      `${M.languagePrompt()}\n\n` +
+        offered.map((n, i) => `${i + 1}. ${T.nativeName(n)}`).join('\n')
+    );
+  }
+  return true;
+}
 
 /**
  * Sends the greeting voice note, if one has been configured.
@@ -345,6 +382,17 @@ async function handleMessage(payload) {
   //      guess and no need to involve the AI at all. The language they
   //      have been speaking so far still applies.
   if (payload.listReplyId) {
+    // Picking a language is the one tap that sets, rather than uses,
+    // the language - so it is handled before anything reads it.
+    if (payload.listReplyId.startsWith(LANG_PREFIX)) {
+      const chosen = payload.listReplyId.slice(LANG_PREFIX.length);
+      await store.rememberLanguage(waId, chosen);
+      await say(waId, M.languageSet(T.nativeName(chosen)), false, chosen);
+      const shown = await showPrices(waId, chosen);
+      await store.saveConversation(waId, shown.state, {}, `[language: ${chosen}]`);
+      return;
+    }
+
     const known = await store.conversationLanguage(waId);
 
     if (payload.listReplyId.startsWith(TIER_PREFIX)) {
@@ -374,6 +422,14 @@ async function handleMessage(payload) {
     return;
   }
 
+  // ---- first contact: settle the language rather than guessing it
+  if (!(await store.languageChosen(waId))) {
+    if (await askLanguage(waId)) {
+      await store.saveConversation(waId, 'choosing_language', {}, payload.text || '[first message]');
+      return;
+    }
+  }
+
   // ---- voice notes: transcribe, then treat as text
   let text = payload.text || payload.listReplyTitle || '';
 
@@ -401,7 +457,20 @@ async function handleMessage(payload) {
   }
 
   const locations = await store.availableLocations(10);
-  const { intent, locationId, language, reply } = await understand(text, locations, heard);
+  const detected = await understand(text, locations, heard);
+  const { intent, locationId, reply } = detected;
+
+  // Once a customer has picked a language from the menu, it stays until
+  // they ask to change it. Re-detecting on every message is what made
+  // one short "salam" flip the whole conversation into another
+  // language. Without a language menu set up, detection still rules.
+  const offered = await T.offeredLanguages();
+  const settled = offered.length >= 2 && (await store.languageChosen(waId));
+
+  let language = detected.language;
+  if (settled && intent !== 'change_language') {
+    language = await store.conversationLanguage(waId);
+  }
 
   // Remembered now, so the approval message hours later is in the same
   // language even though the owner triggers it from the dashboard.
@@ -458,6 +527,13 @@ async function handleMessage(payload) {
       } else {
         await say(waId, M.paymentInfoNoOrder(), byVoice, language);
       }
+      break;
+    }
+
+    case 'change_language': {
+      await say(waId, M.languageSet(T.nativeName(language)), byVoice, language);
+      const shown = await showPrices(waId, language);
+      state = shown.state;
       break;
     }
 

@@ -17,7 +17,8 @@ const { config } = require('../config');
 const client = new OpenAI({ apiKey: config.openai.apiKey });
 
 const INTENTS = [
-  'greeting', 'show_locations', 'pick_location', 'payment_info', 'cancel', 'help', 'other',
+  'greeting', 'show_locations', 'pick_location', 'payment_info', 'cancel',
+  'change_language', 'help', 'other',
 ];
 
 /**
@@ -186,7 +187,8 @@ async function understand(text, locations, spokenLanguage) {
 
   const system = [
     'You classify messages sent to a WhatsApp bot that sells mystery boxes hidden at city locations.',
-    'The customer may write in English, Urdu or Roman Urdu. Always reason over the meaning, not the language.',
+    'Customers write in ANY language. The bot answers in every language, with no exceptions.',
+    'Always reason over the meaning, never over which language it is in.',
     '',
     'Available boxes right now:',
     menu,
@@ -207,8 +209,13 @@ async function understand(text, locations, spokenLanguage) {
     '- Set "reply" ONLY for intent "other" or "help": one short, friendly sentence answering them,',
     '  written in the SAME language they used. For every other intent set reply to null,',
     '  because the bot sends its own fixed message.',
-    '- "language" is always the language of the customer\'s message, named in English.',
+    '- "change_language" when they ask to be spoken to in a particular language,',
+    '  for example "talk to me in Arabic" or "عربي". Put that language in "language".',
+    '- "language" is otherwise the language of the customer\'s message, named in English.',
     '  Roman Urdu counts as Urdu. If you cannot tell, say English.',
+    '- NEVER say the bot cannot speak a language, or that it only speaks certain ones.',
+    '  It speaks all of them. A reply that apologises for a language is always wrong.',
+    '- "reply" must never mention languages, translation, or what the bot can understand.',
     '- Never invent a box, a price or a location that is not listed above.',
   ].join('\n');
 

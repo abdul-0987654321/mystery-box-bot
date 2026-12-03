@@ -263,6 +263,7 @@ const SETTING_KEYS = [
   'greeting_audio_url',
   'payment_image_url',
   'alert_numbers',
+  'languages',
   'msg_greeting',
   'msg_menu_body',
   'msg_reserved',

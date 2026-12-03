@@ -83,6 +83,41 @@ async function approved(location) {
   );
 }
 
+/* ------------------------------------------------------- the language list */
+
+/**
+ * The languages offered on first contact, as the owner set them in
+ * Settings. Written in English there; shown to the customer in their
+ * own script, because someone who only reads Arabic cannot pick the
+ * row marked "Arabic".
+ */
+const NATIVE_NAMES = {
+  english: 'English', arabic: 'العربية', urdu: 'اردو', hindi: 'हिन्दी',
+  bengali: 'বাংলা', punjabi: 'ਪੰਜਾਬੀ', pashto: 'پښتو', persian: 'فارسی',
+  turkish: 'Türkçe', dutch: 'Nederlands', german: 'Deutsch',
+  french: 'Français', spanish: 'Español', italian: 'Italiano',
+  portuguese: 'Português', indonesian: 'Bahasa Indonesia',
+  malay: 'Bahasa Melayu', filipino: 'Filipino', somali: 'Soomaali',
+  swahili: 'Kiswahili', russian: 'Русский', chinese: '中文',
+};
+
+function nativeName(english) {
+  return NATIVE_NAMES[String(english || '').trim().toLowerCase()] || english;
+}
+
+/**
+ * Empty means do not ask - just work the language out from what the
+ * customer writes, which is how it behaved before.
+ */
+async function offeredLanguages() {
+  const raw = await store.getSetting('languages', '');
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+}
+
 /* ------------------------------------------------------------- language */
 
 // text+language -> translated text. Bounded so a long-running process
@@ -113,6 +148,8 @@ async function inLanguage(text, language) {
 
 module.exports = {
   PLACEHOLDERS,
+  nativeName,
+  offeredLanguages,
   greeting,
   menuBody,
   reserved,
