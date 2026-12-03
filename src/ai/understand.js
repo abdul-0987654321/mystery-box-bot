@@ -156,6 +156,31 @@ async function transcribe(buffer, filename = 'voice.ogg') {
  * @returns {{intent: string, locationId: number|null, reply: string|null}}
  */
 /**
+ * Greetings that belong to several languages at once.
+ *
+ * "Assalam o alaikum" is said in Arabic, Urdu, Pashto, Bengali and
+ * more, and written the same way in Arabic script by Arabic and Urdu
+ * speakers alike. Nothing in the message tells them apart, so it is
+ * the one opening worth asking about rather than guessing at.
+ * "Hello" or a full sentence is not ambiguous and is never asked about.
+ */
+const SHARED_GREETING = [
+  /^(al)?\s*salam(u)?(\s*(o|u|a)?\s*)?(alaikum|aleikum|alaykum|alikum)?$/i,
+  /^(a|as)?[\s-]?salam[\s-]?(u|o)?[\s-]?alai?kum$/i,
+  /^(aoa|slm|slam)$/i,
+  /^[\u0627]?[\u0644]?\s*[\u0633][\u0644][\u0627][\u0645](\s*[\u0639][\u0644][\u064a\u06cc][\u0643\u06a9][\u0645])?$/,
+];
+
+function isSharedGreeting(text) {
+  const clean = String(text || '')
+    .replace(/[!.,?\u061f\u06d4]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || clean.length > 30) return false;
+  return SHARED_GREETING.some((re) => re.test(clean));
+}
+
+/**
  * Hindi is never answered in Hindi here - it is answered in Urdu.
  *
  * The two are one spoken language, and recognition moves between the
@@ -348,5 +373,6 @@ module.exports = {
   speak,
   translate,
   settleSpokenLanguage,
+  isSharedGreeting,
   keywordIntent,
 };

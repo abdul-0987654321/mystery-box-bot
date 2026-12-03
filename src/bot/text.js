@@ -149,11 +149,16 @@ async function inLanguage(text, language) {
   if (cache.has(key)) return cache.get(key);
 
   const out = await translate(text, lang);
-  const result = out.ok && out.text ? out.text : text;
+
+  // Only a real translation is kept. Caching a failure would pin the
+  // English wording to that language for good, and every customer
+  // after it would get English for this one message while everything
+  // else around it came out translated.
+  if (!out.ok || !out.text) return text;
 
   if (cache.size >= CACHE_MAX) cache.clear();
-  cache.set(key, result);
-  return result;
+  cache.set(key, out.text);
+  return out.text;
 }
 
 module.exports = {

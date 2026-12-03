@@ -19,7 +19,9 @@ const store = require('./store');
 const wa = require('../meta/client');
 const M = require('./messages');
 const T = require('./text');
-const { understand, transcribe, speak, settleSpokenLanguage } = require('../ai/understand');
+const {
+  understand, transcribe, speak, settleSpokenLanguage, isSharedGreeting,
+} = require('../ai/understand');
 const { alertNewPayment } = require('../alerts/notify');
 
 // Prefixes used on interactive list row ids, e.g. "loc_42", "tier_500".
@@ -425,19 +427,6 @@ async function handleMessage(payload) {
     return;
   }
 
-  // ---- first contact. Normally nothing happens here: the language is
-  //      worked out from what they write. The owner can set a default,
-  //      or a menu, but both are off unless he turns them on.
-  if (!(await store.languageChosen(waId))) {
-    const fallback = await T.defaultLanguage();
-    if (fallback) {
-      await store.rememberLanguage(waId, fallback);
-    } else if (await askLanguage(waId)) {
-      await store.saveConversation(waId, 'choosing_language', {}, payload.text || '[first message]');
-      return;
-    }
-  }
-
   // ---- voice notes: transcribe, then treat as text
   let text = payload.text || payload.listReplyTitle || '';
 
@@ -465,6 +454,23 @@ async function handleMessage(payload) {
       await say(waId, M.couldNotHear(), true, known);
       await store.saveConversation(waId, 'browsing', {}, '[could not hear the voice note]');
       return;
+    }
+  }
+
+  // ---- first contact. The language is normally worked out from what
+  //      they wrote. The exception is an opening that belongs to
+  //      several languages at once: "assalam o alaikum" is Arabic and
+  //      Urdu alike, and there is nothing in it to choose between
+  //      them. That one case is asked rather than guessed.
+  if (!(await store.languageChosen(waId))) {
+    const fallback = await T.defaultLanguage();
+    if (fallback) {
+      await store.rememberLanguage(waId, fallback);
+    } else if (shortClip || isSharedGreeting(text)) {
+      if (await askLanguage(waId)) {
+        await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
+        return;
+      }
     }
   }
 
