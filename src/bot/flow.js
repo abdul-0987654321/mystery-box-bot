@@ -487,21 +487,23 @@ async function handleMessage(payload) {
   // the customer a second.
   //
   // A default language set by the owner skips the question entirely.
-  let offerLanguages = false;
-  let startIn = '';
+  // ---- first contact: the language, and nothing else.
+  //
+  // The customer picks before anything is said to them, so the
+  // greeting, the prices and the boxes all arrive already in their
+  // language rather than being guessed at and corrected afterwards.
+  // The question itself is written in the business's own language.
   if (!(await store.languageChosen(waId))) {
     const fallback = await T.defaultLanguage();
-    if (fallback) {
-      // The business has a language, so answer in it straight away
-      // rather than making every customer tap first. The choice is
-      // still offered, underneath, for the ones who need another.
-      await store.rememberLanguage(waId, fallback);
-      offerLanguages = true;
-      startIn = fallback;
-    } else if (await askLanguage(waId)) {
+
+    if (await askLanguage(waId, fallback)) {
       await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
       return;
     }
+
+    // No list set up, so there is nothing to ask with. Fall back to
+    // the business's language, or to working it out as before.
+    if (fallback) await store.rememberLanguage(waId, fallback);
   }
 
   const locations = await store.availableLocations(10);
@@ -524,11 +526,6 @@ async function handleMessage(payload) {
   const known = await store.languageChosen(waId);
   let language = detected.language || previous;
 
-  // The business's own language wins on the opening message, whatever
-  // the customer happened to write in. They are shown the other
-  // languages underneath and one tap moves them.
-  if (startIn) language = startIn;
-
   // A customer settled in one language who suddenly appears to be
   // speaking another is worth stopping for. Switching silently trusts
   // a guess that may be wrong, and refusing to switch strands anyone
@@ -549,12 +546,7 @@ async function handleMessage(payload) {
   const isAction = ACTIONS.includes(intent) || intent === 'change_language';
   const enoughToJudge = text.trim().length >= 12;
 
-  // offerLanguages means the default was applied a moment ago, on this
-  // very message. The customer has not chosen anything yet, so their
-  // language cannot have "changed" - they get the default answer with
-  // the list underneath, whatever language they opened in.
-  const looksDifferent =
-    known && !offerLanguages && detected.language && detected.language !== previous;
+  const looksDifferent = known && detected.language && detected.language !== previous;
   const reallyChanged = looksDifferent && !isAction && enoughToJudge;
 
   // Weak evidence, so stay where we are. Answering "cancel" in English
@@ -680,11 +672,6 @@ async function handleMessage(payload) {
       break;
     }
   }
-
-  // Offered last, so it sits under the reply rather than in front of
-  // it: the customer gets their answer first and can change language
-  // if they want to.
-  if (offerLanguages) await askLanguage(waId, language, M.languageAlso());
 
   await store.saveConversation(waId, state, {}, text);
 }
