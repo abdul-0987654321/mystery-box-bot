@@ -19,9 +19,7 @@ const store = require('./store');
 const wa = require('../meta/client');
 const M = require('./messages');
 const T = require('./text');
-const {
-  understand, transcribe, speak, settleSpokenLanguage, isSharedGreeting,
-} = require('../ai/understand');
+const { understand, transcribe, speak, settleSpokenLanguage } = require('../ai/understand');
 const { alertNewPayment } = require('../alerts/notify');
 
 // Prefixes used on interactive list row ids, e.g. "loc_42", "tier_500".
@@ -453,20 +451,22 @@ async function handleMessage(payload) {
     }
   }
 
-  // ---- first contact. The language is normally worked out from what
-  //      they wrote. The exception is an opening that belongs to
-  //      several languages at once: "assalam o alaikum" is Arabic and
-  //      Urdu alike, and there is nothing in it to choose between
-  //      them. That one case is asked rather than guessed.
+  // ---- first contact: always ask, never guess.
+  //
+  // Working the language out from an opening message was tried and it
+  // is not reliable enough - "assalam o alaikum" alone belongs to
+  // Arabic, Urdu, Pashto and Bengali, and two seconds of audio cannot
+  // separate them. One tap at the start settles it for good and costs
+  // the customer a second.
+  //
+  // A default language set by the owner skips the question entirely.
   if (!(await store.languageChosen(waId))) {
     const fallback = await T.defaultLanguage();
     if (fallback) {
       await store.rememberLanguage(waId, fallback);
-    } else if (!heard && !text.trim()) {
-      if (await askLanguage(waId)) {
-        await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
-        return;
-      }
+    } else if (await askLanguage(waId)) {
+      await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
+      return;
     }
   }
 
