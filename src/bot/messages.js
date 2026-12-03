@@ -85,6 +85,9 @@ module.exports = {
   languagePrompt: () =>
     `Welcome! 🎁\n\nWhich language would you like to continue in?`,
 
+  languageAlso: () =>
+    `Would you prefer another language? Pick one below.`,
+
   whichLanguage: () =>
     `Of course. Which language would you like? Just tell me the name of it.`,
 

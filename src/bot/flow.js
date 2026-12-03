@@ -37,13 +37,13 @@ const LANG_PREFIX = 'lang_';
  * Returns false when the owner has not set up a language list, in which
  * case the bot carries on detecting as before.
  */
-async function askLanguage(waId, language) {
+async function askLanguage(waId, language, prompt) {
   const offered = await T.offeredLanguages();
   if (offered.length < 2) return false;
 
   // On first contact there is no language to use, so this is English.
   // When someone already in Urdu asks to change, it is in Urdu.
-  const body = await T.inLanguage(M.languagePrompt(), language);
+  const body = await T.inLanguage(prompt || M.languagePrompt(), language);
 
   // Three or fewer fit as reply buttons, which sit right under the
   // message. A list would hide them behind a Choose button, which is
@@ -487,10 +487,15 @@ async function handleMessage(payload) {
   // the customer a second.
   //
   // A default language set by the owner skips the question entirely.
+  let offerLanguages = false;
   if (!(await store.languageChosen(waId))) {
     const fallback = await T.defaultLanguage();
     if (fallback) {
+      // The business has a language, so answer in it straight away
+      // rather than making every customer tap first. The choice is
+      // still offered, underneath, for the ones who need another.
       await store.rememberLanguage(waId, fallback);
+      offerLanguages = true;
     } else if (await askLanguage(waId)) {
       await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
       return;
@@ -515,20 +520,39 @@ async function handleMessage(payload) {
   // can tell whether they actually named a different one.
   const previous = await store.conversationLanguage(waId);
   const known = await store.languageChosen(waId);
-  const language = detected.language || previous;
+  let language = detected.language || previous;
 
   // A customer settled in one language who suddenly appears to be
-  // speaking another is the one case worth stopping for. Switching
-  // silently trusts a guess that may be wrong, and refusing to switch
-  // strands anyone who really did change. So neither: show the list
-  // and let them say which it is. The old language stays in place
-  // until they do.
-  if (
-    known &&
-    detected.language &&
-    detected.language !== previous &&
-    intent !== 'change_language'
-  ) {
+  // speaking another is worth stopping for. Switching silently trusts
+  // a guess that may be wrong, and refusing to switch strands anyone
+  // who really did change. So neither: show the list and let them say
+  // which it is, keeping the old language until they do.
+  //
+  // Two things it must never do.
+  //
+  // It must not swallow an instruction. "cancel" is an English word,
+  // so a customer in Arabic who was told to reply CANCEL got the
+  // language list instead and their box was never released - they
+  // could not get out of it at all. Anything the customer is asking
+  // the bot to DO is carried out, whatever language it looks like.
+  //
+  // And one short word is not evidence. "ok", "hi", a box name - all
+  // read as English and none of them mean the customer switched.
+  const ACTIONS = ['cancel', 'pick_location', 'show_locations', 'payment_info'];
+  const isAction = ACTIONS.includes(intent) || intent === 'change_language';
+  const enoughToJudge = text.trim().length >= 12;
+
+  const looksDifferent = known && detected.language && detected.language !== previous;
+  const reallyChanged = looksDifferent && !isAction && enoughToJudge;
+
+  // Weak evidence, so stay where we are. Answering "cancel" in English
+  // just because the word is English would drag an Arabic customer
+  // into English for the rest of their order.
+  if (looksDifferent && !reallyChanged && intent !== 'change_language') {
+    language = previous;
+  }
+
+  if (reallyChanged) {
     if (await askLanguage(waId, previous)) {
       console.log(`[flow] ${waId} sounded like ${detected.language}, was ${previous} - asking`);
       await store.saveConversation(waId, 'choosing_language', {}, text);
@@ -644,6 +668,11 @@ async function handleMessage(payload) {
       break;
     }
   }
+
+  // Offered last, so it sits under the reply rather than in front of
+  // it: the customer gets their answer first and can change language
+  // if they want to.
+  if (offerLanguages) await askLanguage(waId, language, M.languageAlso());
 
   await store.saveConversation(waId, state, {}, text);
 }
