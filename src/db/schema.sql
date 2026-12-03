@@ -66,11 +66,19 @@ CREATE INDEX IF NOT EXISTS orders_customer_idx      ON orders (customer_wa);
 CREATE INDEX IF NOT EXISTS orders_reserved_idx      ON orders (reserved_until)
   WHERE status = 'awaiting_payment';
 
--- A location can only have ONE live order at a time. This is the
+-- A location can only have ONE OPEN order at a time. This is the
 -- database-level guard against two customers buying the same box.
-CREATE UNIQUE INDEX IF NOT EXISTS orders_one_live_per_location
+--
+-- Approved is deliberately not in here. An approved order is a sale
+-- that finished, not a claim on the box, and including it meant a box
+-- could never be sold a second time: the old sale blocked every new
+-- reservation, Make available could not clear it because the history
+-- must be kept, and the box was advertised and then refused forever.
+-- Selling twice is already prevented by the box's own status.
+DROP INDEX IF EXISTS orders_one_live_per_location;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_one_open_per_location
   ON orders (location_id)
-  WHERE status IN ('awaiting_payment', 'awaiting_approval', 'approved');
+  WHERE status IN ('awaiting_payment', 'awaiting_approval');
 
 -- Receipt images can never be reused across orders.
 CREATE UNIQUE INDEX IF NOT EXISTS orders_screenshot_hash_unique

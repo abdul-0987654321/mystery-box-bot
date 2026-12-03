@@ -176,7 +176,7 @@ function isDuplicate(err) {
   return Boolean(
     err &&
       (err.code === '23505' ||
-        /duplicate key|orders_one_live_per_location/i.test(err.message || ''))
+        /duplicate key|orders_one_(live|open)_per_location/i.test(err.message || ''))
   );
 }
 
