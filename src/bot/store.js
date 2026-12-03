@@ -144,6 +144,28 @@ function makeReference() {
  * backstop if two requests somehow arrive at the same instant.
  */
 async function reserveLocation(locationId, waId, customerName) {
+  try {
+    return await reserveLocationOnce(locationId, waId, customerName);
+  } catch (err) {
+    // 23505 is the one-live-order-per-box index refusing a second one.
+    // It means the box is spoken for even though its row says
+    // available - the two can drift apart if orders are edited by
+    // hand. Treat it as taken: the customer gets told and is shown
+    // the menu again, which is always better than a reply that never
+    // arrives because this threw.
+    const duplicate =
+      err &&
+      (err.code === '23505' || /duplicate key|orders_one_live_per_location/i.test(err.message || ''));
+    if (duplicate) {
+      console.warn(`[store] box #${locationId} already has a live order, treating as taken`);
+      const { rows } = await query('SELECT * FROM locations WHERE id = $1', [locationId]);
+      return { ok: false, reason: 'taken', location: rows[0] || { name: 'that box' } };
+    }
+    throw err;
+  }
+}
+
+async function reserveLocationOnce(locationId, waId, customerName) {
   return withTransaction(async (client) => {
     const { rows: locks } = await client.query(
       `SELECT * FROM locations WHERE id = $1 FOR UPDATE`,

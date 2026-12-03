@@ -191,6 +191,21 @@ router.post('/whatsapp', async (req, res) => {
         } catch (err) {
           // One bad message must never stop the rest of the batch.
           console.error(`[webhook] handling ${msg.waId} failed:`, err.stack || err.message);
+
+          // And it must never leave the customer staring at nothing.
+          // Silence looks like a dead number: they wait, send "?", get
+          // nothing again, and give up. A reply at least tells them to
+          // try once more.
+          try {
+            const wa = require('../meta/client');
+            await wa.sendText(
+              msg.waId,
+              'Sorry, something went wrong at our end. Please send that again, ' +
+                'or reply *list* to start over.'
+            );
+          } catch (tellErr) {
+            console.error('[webhook] could not even apologise:', tellErr.message);
+          }
         }
       }
     }
