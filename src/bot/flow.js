@@ -488,6 +488,7 @@ async function handleMessage(payload) {
   //
   // A default language set by the owner skips the question entirely.
   let offerLanguages = false;
+  let startIn = '';
   if (!(await store.languageChosen(waId))) {
     const fallback = await T.defaultLanguage();
     if (fallback) {
@@ -496,6 +497,7 @@ async function handleMessage(payload) {
       // still offered, underneath, for the ones who need another.
       await store.rememberLanguage(waId, fallback);
       offerLanguages = true;
+      startIn = fallback;
     } else if (await askLanguage(waId)) {
       await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
       return;
@@ -522,6 +524,11 @@ async function handleMessage(payload) {
   const known = await store.languageChosen(waId);
   let language = detected.language || previous;
 
+  // The business's own language wins on the opening message, whatever
+  // the customer happened to write in. They are shown the other
+  // languages underneath and one tap moves them.
+  if (startIn) language = startIn;
+
   // A customer settled in one language who suddenly appears to be
   // speaking another is worth stopping for. Switching silently trusts
   // a guess that may be wrong, and refusing to switch strands anyone
@@ -542,7 +549,12 @@ async function handleMessage(payload) {
   const isAction = ACTIONS.includes(intent) || intent === 'change_language';
   const enoughToJudge = text.trim().length >= 12;
 
-  const looksDifferent = known && detected.language && detected.language !== previous;
+  // offerLanguages means the default was applied a moment ago, on this
+  // very message. The customer has not chosen anything yet, so their
+  // language cannot have "changed" - they get the default answer with
+  // the list underneath, whatever language they opened in.
+  const looksDifferent =
+    known && !offerLanguages && detected.language && detected.language !== previous;
   const reallyChanged = looksDifferent && !isAction && enoughToJudge;
 
   // Weak evidence, so stay where we are. Answering "cancel" in English
