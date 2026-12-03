@@ -423,6 +423,11 @@ async function handleMessage(payload) {
       return;
     }
 
+    // Using the menus counts as settling it too, so a customer who
+    // taps past the question is never asked it again.
+    if (!(await store.languageChosen(waId))) {
+      await store.rememberLanguage(waId, (await T.defaultLanguage()) || 'English');
+    }
     const known = await store.conversationLanguage(waId);
 
     if (payload.listReplyId.startsWith(TIER_PREFIX)) {
@@ -487,25 +492,6 @@ async function handleMessage(payload) {
   // the customer a second.
   //
   // A default language set by the owner skips the question entirely.
-  // ---- first contact: the language, and nothing else.
-  //
-  // The customer picks before anything is said to them, so the
-  // greeting, the prices and the boxes all arrive already in their
-  // language rather than being guessed at and corrected afterwards.
-  // The question itself is written in the business's own language.
-  if (!(await store.languageChosen(waId))) {
-    const fallback = await T.defaultLanguage();
-
-    if (await askLanguage(waId, fallback)) {
-      await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
-      return;
-    }
-
-    // No list set up, so there is nothing to ask with. Fall back to
-    // the business's language, or to working it out as before.
-    if (fallback) await store.rememberLanguage(waId, fallback);
-  }
-
   const locations = await store.availableLocations(10);
   const detected = await understand(text, locations, heard);
   const { intent, locationId, reply } = detected;
@@ -524,6 +510,28 @@ async function handleMessage(payload) {
   // can tell whether they actually named a different one.
   const previous = await store.conversationLanguage(waId);
   const known = await store.languageChosen(waId);
+
+  // ---- first contact: the language, and nothing else.
+  //
+  // The customer picks before anything is said to them, so the
+  // greeting, the prices and the boxes all arrive already in their
+  // language instead of being guessed at and corrected a message
+  // later. The question is written in the business's own language.
+  //
+  // A language is recorded before the question goes out, so it is
+  // asked once and once only. A customer who ignores it and carries
+  // on is served in the business language rather than being asked
+  // again on every message - that loop is what trapped someone
+  // mid-order with a box they could not release.
+  if (!known) {
+    const fallback = await T.defaultLanguage();
+    await store.rememberLanguage(waId, fallback || detected.language || 'English');
+
+    if (await askLanguage(waId, fallback || detected.language)) {
+      await store.saveConversation(waId, 'choosing_language', {}, text || '[first message]');
+      return;
+    }
+  }
   let language = detected.language || previous;
 
   // A customer settled in one language who suddenly appears to be
