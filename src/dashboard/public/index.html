@@ -380,6 +380,14 @@
       <textarea id="paymentDetails" placeholder="Exactly as customers should see it, one detail per line"></textarea>
       <p class="hint">Sent to a customer as soon as they pick a box.</p>
 
+      <label for="defaultLanguage">Default language</label>
+      <input id="defaultLanguage" placeholder="e.g. Urdu, Arabic, English">
+      <p class="hint">
+        Set this and every customer is answered in it from their very first message
+        &mdash; no menu, nothing to tap. They can still ask to be spoken to in another
+        language at any time. Leave it empty to use the menu below instead.
+      </p>
+
       <label for="languages">Languages to offer</label>
       <input id="languages" placeholder="English,Arabic,Urdu">
       <p class="hint">
@@ -743,6 +751,7 @@ async function loadSettings() {
   document.getElementById('paymentImage').value = s.payment_image_url || '';
   document.getElementById('alertNumbers').value = s.alert_numbers || '';
   document.getElementById('languages').value = s.languages || '';
+  document.getElementById('defaultLanguage').value = s.default_language || '';
   document.getElementById('msgGreeting').value = s.msg_greeting || '';
   document.getElementById('msgMenuBody').value = s.msg_menu_body || '';
   document.getElementById('msgReserved').value = s.msg_reserved || '';
@@ -853,6 +862,7 @@ document.getElementById('save').addEventListener('click', async (e) => {
       payment_image_url: document.getElementById('paymentImage').value,
       alert_numbers: document.getElementById('alertNumbers').value,
       languages: document.getElementById('languages').value,
+      default_language: document.getElementById('defaultLanguage').value,
     })});
     flash('Settings saved.');
     await loadSettings();

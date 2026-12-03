@@ -106,6 +106,8 @@ INSERT INTO settings (key, value) VALUES
   -- Languages offered on first contact, in English, comma separated.
   -- Empty means do not ask and work it out from what they write.
   ('languages', 'English,Arabic,Urdu'),
+  -- Set this and every customer starts in it, with no menu shown.
+  ('default_language', ''),
   -- Wording the owner can change without a redeploy. Empty means
   -- "use the built-in text". Placeholders are listed in bot/messages.js.
   ('msg_greeting', ''),

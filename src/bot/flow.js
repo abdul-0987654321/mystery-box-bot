@@ -37,7 +37,7 @@ const LANG_PREFIX = 'lang_';
  * Returns false when the owner has not set up a language list, in which
  * case the bot carries on detecting as before.
  */
-async function askLanguage(waId) {
+async function askLanguage(waId, language) {
   const offered = await T.offeredLanguages();
   if (offered.length < 2) return false;
 
@@ -46,18 +46,21 @@ async function askLanguage(waId) {
     title: T.nativeName(name),
   }));
 
+  // On first contact there is no language to use, so this is English.
+  // When someone already in Urdu asks to change, it is in Urdu.
+  const body = await T.inLanguage(M.languagePrompt(), language);
+
   const list = await wa.sendList(waId, {
-    header: 'Language',
-    body: M.languagePrompt(),
-    buttonText: 'Choose',
+    header: await T.inLanguage('Language', language),
+    body,
+    buttonText: await T.inLanguage('Choose', language),
     rows,
   });
 
   if (!list.ok) {
     await wa.sendText(
       waId,
-      `${M.languagePrompt()}\n\n` +
-        offered.map((n, i) => `${i + 1}. ${T.nativeName(n)}`).join('\n')
+      `${body}\n\n` + offered.map((n, i) => `${i + 1}. ${T.nativeName(n)}`).join('\n')
     );
   }
   return true;
@@ -422,9 +425,14 @@ async function handleMessage(payload) {
     return;
   }
 
-  // ---- first contact: settle the language rather than guessing it
+  // ---- first contact: settle the language rather than guessing it.
+  //      A default set by the owner wins - most businesses serve one
+  //      language and a menu in front of every customer is friction.
   if (!(await store.languageChosen(waId))) {
-    if (await askLanguage(waId)) {
+    const fallback = await T.defaultLanguage();
+    if (fallback) {
+      await store.rememberLanguage(waId, fallback);
+    } else if (await askLanguage(waId)) {
       await store.saveConversation(waId, 'choosing_language', {}, payload.text || '[first message]');
       return;
     }
@@ -539,7 +547,7 @@ async function handleMessage(payload) {
       // so confirming the one they are already in is no answer. Offer
       // the menu again instead.
       if (!language || language === previous) {
-        if (await askLanguage(waId)) {
+        if (await askLanguage(waId, previous)) {
           state = 'choosing_language';
           break;
         }

@@ -264,6 +264,7 @@ const SETTING_KEYS = [
   'payment_image_url',
   'alert_numbers',
   'languages',
+  'default_language',
   'msg_greeting',
   'msg_menu_body',
   'msg_reserved',

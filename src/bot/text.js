@@ -106,6 +106,16 @@ function nativeName(english) {
 }
 
 /**
+ * The language every customer starts in, if the owner set one. With
+ * this there is no menu and no guessing: it is simply the language of
+ * the business, and detection only takes over when someone clearly
+ * writes in another one.
+ */
+async function defaultLanguage() {
+  return (await store.getSetting('default_language', '')).trim();
+}
+
+/**
  * Empty means do not ask - just work the language out from what the
  * customer writes, which is how it behaved before.
  */
@@ -150,6 +160,7 @@ module.exports = {
   PLACEHOLDERS,
   nativeName,
   offeredLanguages,
+  defaultLanguage,
   greeting,
   menuBody,
   reserved,
