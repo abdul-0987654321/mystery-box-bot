@@ -143,6 +143,15 @@ function makeReference() {
  * the transaction, and a partial unique index on orders is the final
  * backstop if two requests somehow arrive at the same instant.
  */
+/** The one-live-order-per-box index refusing a second one. */
+function isDuplicate(err) {
+  return Boolean(
+    err &&
+      (err.code === '23505' ||
+        /duplicate key|orders_one_live_per_location/i.test(err.message || ''))
+  );
+}
+
 async function reserveLocation(locationId, waId, customerName) {
   try {
     return await reserveLocationOnce(locationId, waId, customerName);
@@ -153,13 +162,30 @@ async function reserveLocation(locationId, waId, customerName) {
     // hand. Treat it as taken: the customer gets told and is shown
     // the menu again, which is always better than a reply that never
     // arrives because this threw.
-    const duplicate =
-      err &&
-      (err.code === '23505' || /duplicate key|orders_one_live_per_location/i.test(err.message || ''));
-    if (duplicate) {
-      console.warn(`[store] box #${locationId} already has a live order, treating as taken`);
-      const { rows } = await query('SELECT * FROM locations WHERE id = $1', [locationId]);
-      return { ok: false, reason: 'taken', location: rows[0] || { name: 'that box' } };
+    if (isDuplicate(err)) {
+      console.warn(`[store] box #${locationId} says available but already has a live order`);
+
+      // Most often the live order is simply one whose fifteen minutes
+      // ran out while the box row was put back by hand. Clear those
+      // and try once more - the customer gets the box and never knows.
+      await expireStaleReservations();
+      try {
+        return await reserveLocationOnce(locationId, waId, customerName);
+      } catch (retryErr) {
+        if (!isDuplicate(retryErr)) throw retryErr;
+      }
+
+      // Genuinely held by someone else. Correct the box row so the
+      // dashboard stops saying available when it is not.
+      const { rows } = await query(
+        `UPDATE locations SET status = 'reserved', updated_at = now()
+          WHERE id = $1 AND status = 'available'
+          RETURNING *`,
+        [locationId]
+      );
+      const location =
+        rows[0] || (await query('SELECT * FROM locations WHERE id = $1', [locationId])).rows[0];
+      return { ok: false, reason: 'taken', location: location || { name: 'that box' } };
     }
     throw err;
   }
