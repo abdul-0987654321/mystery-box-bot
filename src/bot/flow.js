@@ -487,7 +487,28 @@ async function handleMessage(payload) {
   // and read before anything is written so that "change my language"
   // can tell whether they actually named a different one.
   const previous = await store.conversationLanguage(waId);
+  const known = await store.languageChosen(waId);
   const language = detected.language || previous;
+
+  // A customer settled in one language who suddenly appears to be
+  // speaking another is the one case worth stopping for. Switching
+  // silently trusts a guess that may be wrong, and refusing to switch
+  // strands anyone who really did change. So neither: show the list
+  // and let them say which it is. The old language stays in place
+  // until they do.
+  if (
+    known &&
+    detected.language &&
+    detected.language !== previous &&
+    intent !== 'change_language'
+  ) {
+    if (await askLanguage(waId, previous)) {
+      console.log(`[flow] ${waId} sounded like ${detected.language}, was ${previous} - asking`);
+      await store.saveConversation(waId, 'choosing_language', {}, text);
+      return;
+    }
+    // No list configured, so there is nothing to ask with: follow them.
+  }
 
   // Remembered now, so the approval message hours later is in the same
   // language even though the owner triggers it from the dashboard.
