@@ -297,7 +297,7 @@ async function understand(text, locations, spokenLanguage) {
  * Formatting has to survive: WhatsApp *bold* markers, line breaks, map
  * links, reference codes and amounts must come back untouched.
  */
-async function translate(text, language) {
+async function translate(text, language, attempt = 1) {
   try {
     const res = await client.chat.completions.create({
       model: config.openai.model,
@@ -335,7 +335,15 @@ async function translate(text, language) {
 
     return { ok: true, text: out };
   } catch (err) {
-    console.error(`[ai] translation to ${language} failed:`, err.message);
+    // One retry. A timeout or a rate limit here means the customer
+    // gets that message in English while everything around it is
+    // translated, which looks worse than almost any other fault.
+    if (attempt === 1) {
+      console.warn(`[ai] translation to ${language} failed (${err.message}), retrying`);
+      await new Promise((r) => setTimeout(r, 400));
+      return translate(text, language, 2);
+    }
+    console.error(`[ai] translation to ${language} failed twice:`, err.message);
     return { ok: false, text: '' };
   }
 }
