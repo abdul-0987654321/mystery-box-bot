@@ -94,6 +94,11 @@ module.exports = {
   languageSet: (native) =>
     `Done. We will continue in ${native}.`,
 
+  // For someone who has been here before. The full welcome and the
+  // whole price list again would throw away where they had got to.
+  welcomeBack: () =>
+    `Hello again! 😊\n\nMessage *boxes* whenever you want to see what is available.`,
+
   // Said at the end of an order. No menu after it: a customer who has
   // their location and says thanks is finished, and answering with the
   // whole price list again reads like the bot was not listening.

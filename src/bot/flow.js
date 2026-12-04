@@ -585,6 +585,19 @@ async function handleMessage(payload) {
 
   switch (intent) {
     case 'greeting': {
+      const convo = await store.getConversation(waId);
+      const firstTime = ['new', 'choosing_language'].includes(convo.state);
+
+      // Someone who has been here before is just saying hello. The
+      // full welcome and the whole price list again would wipe out
+      // where they had got to and read as though nothing they did
+      // had registered. The menu comes when they ask for it.
+      if (!firstTime) {
+        await say(waId, M.welcomeBack(), byVoice, language);
+        state = convo.state;
+        break;
+      }
+
       const businessName = await store.getSetting('business_name', 'Mystery Box');
       const audioSent = await sendGreetingAudio(waId);
       // If there is no voice note yet, send the welcome instead - spoken
