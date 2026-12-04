@@ -18,7 +18,7 @@ const client = new OpenAI({ apiKey: config.openai.apiKey });
 
 const INTENTS = [
   'greeting', 'show_locations', 'pick_location', 'payment_info', 'cancel',
-  'change_language', 'help', 'other',
+  'change_language', 'thanks', 'help', 'other',
 ];
 
 /**
@@ -54,6 +54,9 @@ function keywordIntent(text, locations) {
   }
   if (/^(cancel|cancle|cancell|stop|change box|mansookh)\b/.test(t)) {
     return { intent: 'cancel', locationId: null };
+  }
+  if (/^(thanks|thank you|thankyou|thnx|tnx|ty|shukriya|shukria|bye|ok|okay|got it)\b/.test(t)) {
+    return { intent: 'thanks', locationId: null };
   }
 
   return { intent: 'other', locationId: null };
@@ -230,6 +233,9 @@ async function understand(text, locations, spokenLanguage) {
     '- "payment_info" when they ask where or how to pay.',
     '- "cancel" when they want to give up the box they reserved, or change to a different one.',
     '- "greeting" for hello/hi/salam and other openings.',
+    '- "thanks" when they are thanking you or closing the conversation:',
+    '  thank you, shukriya, got it, ok perfect, bye, that is all. A customer who has',
+    '  just been sent their location and says thanks is finished, not starting again.',
     '- "help" when they are confused or asking how this works.',
     '- "other" for anything else.',
     '- Set "reply" ONLY for intent "other" or "help": one short, friendly sentence answering them,',

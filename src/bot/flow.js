@@ -665,6 +665,12 @@ async function handleMessage(payload) {
       break;
     }
 
+    case 'thanks': {
+      await say(waId, M.thanks(), byVoice, language);
+      state = 'done';
+      break;
+    }
+
     case 'help': {
       const businessName = await store.getSetting('business_name', 'Mystery Box');
       // `reply` already comes back in the customer's language, so it

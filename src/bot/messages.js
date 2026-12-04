@@ -94,6 +94,13 @@ module.exports = {
   languageSet: (native) =>
     `Done. We will continue in ${native}.`,
 
+  // Said at the end of an order. No menu after it: a customer who has
+  // their location and says thanks is finished, and answering with the
+  // whole price list again reads like the bot was not listening.
+  thanks: () =>
+    `You are welcome! 😊 Enjoy your box.\n\n` +
+    `Whenever you want another one, just message *boxes* and we will show you what is available.`,
+
   couldNotHear: () =>
     `Sorry, I could not hear anything in that voice note. 🎤\n\n` +
     `Please record it again, or just type your message instead.`,
