@@ -9,6 +9,7 @@ const store = require('./bot/store');
 const expireJob = require('./jobs/expireReservations');
 const { pool } = require('./db/pool');
 const { applySchema } = require('./db/migrate');
+const wa = require('./meta/client');
 const { isExpired } = require('./expiry');
 
 validate();
@@ -37,11 +38,17 @@ const STARTED_AT = new Date().toISOString();
 // Render pings this to check the service is alive. It also reports which
 // parts are switched on, so setup can be checked from a browser.
 app.get('/health', async (req, res) => {
+  let meta = { accessToken: config.meta.accessToken, phoneNumberId: config.meta.phoneNumberId, appSecret: config.meta.appSecret };
+  try {
+    meta = await wa.getMetaConfig();
+  } catch (e) {
+    /* database may be down; keep env fallback */
+  }
   const features = {
-    whatsapp: config.features.whatsapp
+    whatsapp: meta.accessToken && meta.phoneNumberId
       ? 'on'
       : 'off - META_ACCESS_TOKEN / META_PHONE_NUMBER_ID missing',
-    signature: config.features.signature
+    signature: meta.appSecret
       ? 'on'
       : 'off - META_APP_SECRET missing, webhooks are not verified',
     ai: config.features.openai ? 'on' : 'off - OPENAI_API_KEY missing, using keyword matching',

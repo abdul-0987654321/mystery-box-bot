@@ -177,6 +177,19 @@
     padding: 0; min-height: 0; font-size: 12px; font-weight: 550; flex: none;
   }
   .wording-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .wa-box { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .wa-status {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 10px;
+  }
+  .wa-num-list { margin-top: 10px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .wa-num-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; background: var(--wash); border-top: 1px solid var(--line);
+  }
+  .wa-num-row:first-child { border-top: 0; }
+  .wa-num-row b { display: block; font-size: 14px; }
+  .wa-num-row small { color: var(--muted); font-size: 12px; }
 
   /* ---- photo upload ---- */
   .uploader {
@@ -455,6 +468,46 @@
       <p class="hint">Leave empty to send a written greeting instead.</p>
 
       <button id="save" style="margin-top:16px">Save settings</button>
+    </div>
+
+    <div class="panel">
+      <h3>WhatsApp automation number</h3>
+      <div class="wa-status">
+        <div>
+          <div id="waActiveStatus" style="font-size:14px;font-weight:600">Loading…</div>
+          <p class="hint" id="waActiveSource" style="margin-top:2px"></p>
+        </div>
+        <button type="button" class="quiet" id="toggleWaChange">Want to change WhatsApp number?</button>
+      </div>
+
+      <div id="waChangeBox" class="wa-box" hidden>
+        <p class="hint" style="margin-top:0">
+          Switch the bot to a different WhatsApp number without opening Render.
+          Make sure the new number is added in your Meta WhatsApp app and subscribed to the webhook.
+        </p>
+
+        <div class="wording-actions" style="margin-top:10px;margin-bottom:10px">
+          <button type="button" class="quiet" id="loadMetaNumbers">Load numbers from my Meta account</button>
+        </div>
+        <div id="metaNumbersList"></div>
+
+        <label for="metaPhoneNumberId">WhatsApp Phone Number ID</label>
+        <input id="metaPhoneNumberId" placeholder="Paste Phone Number ID (leave empty to use Render env)" autocomplete="off">
+
+        <label for="metaWabaId">WhatsApp Business Account ID (WABA ID) &mdash; optional</label>
+        <input id="metaWabaId" placeholder="Only needed if moving to another Meta WABA" autocomplete="off">
+
+        <label for="metaAccessToken">Permanent Access Token &mdash; optional</label>
+        <input id="metaAccessToken" type="password" placeholder="Leave empty to keep the current token" autocomplete="new-password">
+
+        <label for="metaAppSecret">Meta App Secret &mdash; optional</label>
+        <input id="metaAppSecret" type="password" placeholder="Leave empty to keep the current secret" autocomplete="new-password">
+
+        <div class="wording-actions">
+          <button type="button" id="saveMetaConfig">Save WhatsApp number</button>
+          <button type="button" class="quiet" id="resetMetaConfig">Use Render env defaults</button>
+        </div>
+      </div>
     </div>
 
     <div class="panel">
@@ -886,10 +939,43 @@ async function loadSettings() {
   document.getElementById('defaultLanguage').value = s.default_language || '';
   if (Array.isArray(s._wordingMeta)) wordingMeta = s._wordingMeta;
   renderWordingFields(s);
+  paintMetaStatus(s._meta);
   if (s.business_name) {
     document.getElementById('title').innerHTML =
       esc(s.business_name) + ' <span>admin</span>';
   }
+}
+
+function paintMetaStatus(m) {
+  if (!m) return;
+  const statusEl = document.getElementById('waActiveStatus');
+  const sourceEl = document.getElementById('waActiveSource');
+  statusEl.textContent = m.activePhoneNumberId
+    ? 'Active Phone Number ID: ' + m.activePhoneNumberId
+    : 'No WhatsApp Phone Number ID set';
+  const parts = [];
+  parts.push(m.hasCustomPhoneNumberId ? 'Number set in Dashboard' : 'Number from Render env');
+  if (m.hasCustomAccessToken) parts.push('Custom token saved');
+  else if (m.hasToken) parts.push('Token from Render env');
+  if (m.hasCustomAppSecret) parts.push('Custom app secret saved');
+  sourceEl.textContent = parts.join(' · ');
+
+  document.getElementById('metaPhoneNumberId').value = m.hasCustomPhoneNumberId ? m.activePhoneNumberId : '';
+  document.getElementById('metaPhoneNumberId').placeholder = m.activePhoneNumberId
+    ? 'Current: ' + m.activePhoneNumberId
+    : 'Paste Phone Number ID';
+  document.getElementById('metaWabaId').value = m.hasCustomWabaId ? m.activeWabaId : '';
+  document.getElementById('metaWabaId').placeholder = m.activeWabaId
+    ? 'Current: ' + m.activeWabaId
+    : 'Only needed if moving to another Meta WABA';
+  document.getElementById('metaAccessToken').value = '';
+  document.getElementById('metaAccessToken').placeholder = m.hasToken
+    ? 'Saved — leave empty to keep current token'
+    : 'Paste Meta permanent access token';
+  document.getElementById('metaAppSecret').value = '';
+  document.getElementById('metaAppSecret').placeholder = m.hasAppSecret
+    ? 'Saved — leave empty to keep current secret'
+    : 'Paste Meta app secret';
 }
 
 async function loadAll() {
@@ -904,6 +990,12 @@ async function loadAll() {
 document.body.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+
+  if (t.dataset.useNumber) {
+    document.getElementById('metaPhoneNumberId').value = t.dataset.useNumber;
+    flash('Number selected. Click "Save WhatsApp number" to apply.');
+    return;
+  }
 
   if (t.dataset.fill) {
     const f = wordingMeta.find((x) => x.key === t.dataset.fill);
@@ -1042,6 +1134,80 @@ document.getElementById('save').addEventListener('click', async (e) => {
       default_language: document.getElementById('defaultLanguage').value,
     })});
     flash('Settings saved.');
+    await loadSettings();
+  } catch (err) {
+    flash(err.message, false);
+  }
+  e.target.disabled = false;
+});
+
+document.getElementById('toggleWaChange').addEventListener('click', () => {
+  const box = document.getElementById('waChangeBox');
+  box.hidden = !box.hidden;
+});
+
+document.getElementById('loadMetaNumbers').addEventListener('click', async (e) => {
+  const btn = e.target;
+  const listEl = document.getElementById('metaNumbersList');
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  try {
+    const res = await api('/meta/numbers', {
+      method: 'POST',
+      body: JSON.stringify({
+        wabaId: document.getElementById('metaWabaId').value.trim(),
+        accessToken: document.getElementById('metaAccessToken').value.trim(),
+      }),
+    });
+    if (!res) return;
+    if (!res.numbers || !res.numbers.length) {
+      listEl.innerHTML = '<p class="hint">No phone numbers found on this Meta WhatsApp account.</p>';
+    } else {
+      listEl.innerHTML = '<div class="wa-num-list">' + res.numbers.map((n) => {
+        const active = String(n.id) === String(res.activePhoneNumberId);
+        return `<div class="wa-num-row">
+          <div>
+            <b>${esc(n.display_phone_number || n.id)}${n.verified_name ? ' · ' + esc(n.verified_name) : ''}</b>
+            <small>ID: ${esc(n.id)}${active ? ' · Currently active' : ''}</small>
+          </div>
+          <button type="button" class="quiet" data-use-number="${esc(n.id)}">${active ? 'Selected' : 'Use this number'}</button>
+        </div>`;
+      }).join('') + '</div>';
+    }
+  } catch (err) {
+    flash(err.message, false);
+  }
+  btn.disabled = false;
+  btn.textContent = 'Load numbers from my Meta account';
+});
+
+document.getElementById('saveMetaConfig').addEventListener('click', async (e) => {
+  try {
+    e.target.disabled = true;
+    await api('/meta/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        phoneNumberId: document.getElementById('metaPhoneNumberId').value,
+        wabaId: document.getElementById('metaWabaId').value,
+        accessToken: document.getElementById('metaAccessToken').value,
+        appSecret: document.getElementById('metaAppSecret').value,
+      }),
+    });
+    flash('WhatsApp number settings saved. Active straight away.');
+    await loadSettings();
+  } catch (err) {
+    flash(err.message, false);
+  }
+  e.target.disabled = false;
+});
+
+document.getElementById('resetMetaConfig').addEventListener('click', async (e) => {
+  if (!confirm('Clear dashboard WhatsApp overrides and use Render environment variables instead?')) return;
+  try {
+    e.target.disabled = true;
+    await api('/meta/config', { method: 'POST', body: JSON.stringify({ reset: true }) });
+    document.getElementById('metaNumbersList').innerHTML = '';
+    flash('Reverted to Render environment settings.');
     await loadSettings();
   } catch (err) {
     flash(err.message, false);

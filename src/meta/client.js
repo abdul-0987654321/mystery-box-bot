@@ -18,17 +18,45 @@ const FormData = require('form-data');
 const { config } = require('../config');
 const { isExpired } = require('../expiry');
 
-const http = axios.create({
-  timeout: 20000,
-  headers: { Authorization: `Bearer ${config.meta.accessToken}` },
-});
+const http = axios.create({ timeout: 20000 });
+
+const META_SETTING_KEYS = [
+  'meta_phone_number_id',
+  'meta_waba_id',
+  'meta_access_token',
+  'meta_app_secret',
+];
+
+/**
+ * Active Meta credentials: dashboard override first, Render env fallback.
+ * Reading here lets the owner switch WhatsApp numbers without a redeploy.
+ */
+async function getMetaConfig() {
+  const store = require('../bot/store');
+  const saved = await store.getSettings(META_SETTING_KEYS);
+  const phoneNumberId = (saved.meta_phone_number_id || '').trim();
+  const wabaId = (saved.meta_waba_id || '').trim();
+  const accessToken = (saved.meta_access_token || '').trim();
+  const appSecret = (saved.meta_app_secret || '').trim();
+
+  return {
+    phoneNumberId: phoneNumberId || config.meta.phoneNumberId,
+    wabaId: wabaId || config.meta.wabaId,
+    accessToken: accessToken || config.meta.accessToken,
+    appSecret: appSecret || config.meta.appSecret,
+    hasCustomPhoneNumberId: Boolean(phoneNumberId),
+    hasCustomWabaId: Boolean(wabaId),
+    hasCustomAccessToken: Boolean(accessToken),
+    hasCustomAppSecret: Boolean(appSecret),
+  };
+}
+
+function authHeader(token) {
+  return { Authorization: `Bearer ${token}` };
+}
 
 function graph(path) {
   return `${config.meta.apiBase}/${config.meta.apiVersion}/${path}`;
-}
-
-function messagesUrl() {
-  return graph(`${config.meta.phoneNumberId}/messages`);
 }
 
 /**
@@ -93,11 +121,19 @@ async function send(payload, label, logBody) {
     return { ok: false, error: 'Service expired after February 2027' };
   }
   try {
-    const res = await http.post(messagesUrl(), {
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      ...payload,
-    });
+    const meta = await getMetaConfig();
+    if (!meta.accessToken || !meta.phoneNumberId) {
+      return { ok: false, error: 'WhatsApp is not configured (missing token or phone number ID)' };
+    }
+    const res = await http.post(
+      graph(`${meta.phoneNumberId}/messages`),
+      {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        ...payload,
+      },
+      { headers: authHeader(meta.accessToken) }
+    );
     logOutgoing(payload, logBody);
     return { ok: true, data: res.data };
   } catch (err) {
@@ -195,13 +231,17 @@ async function uploadMedia(buffer, filename, mimeType) {
     return { ok: false, error: 'Service expired after February 2027' };
   }
   try {
+    const meta = await getMetaConfig();
+    if (!meta.accessToken || !meta.phoneNumberId) {
+      return { ok: false, error: 'WhatsApp is not configured (missing token or phone number ID)' };
+    }
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', mimeType);
     form.append('file', buffer, { filename, contentType: mimeType });
 
-    const res = await http.post(graph(`${config.meta.phoneNumberId}/media`), form, {
-      headers: form.getHeaders(),
+    const res = await http.post(graph(`${meta.phoneNumberId}/media`), form, {
+      headers: { ...form.getHeaders(), ...authHeader(meta.accessToken) },
     });
     return { ok: true, id: res.data.id };
   } catch (err) {
@@ -283,11 +323,17 @@ async function downloadMedia(mediaId) {
   if (!mediaId) return { ok: false, error: 'no media id given' };
 
   try {
-    const meta = await http.get(graph(mediaId));
+    const active = await getMetaConfig();
+    if (!active.accessToken) return { ok: false, error: 'WhatsApp access token is missing' };
+
+    const meta = await http.get(graph(mediaId), { headers: authHeader(active.accessToken) });
     const url = meta.data && meta.data.url;
     if (!url) return { ok: false, error: 'media lookup returned no url' };
 
-    const file = await http.get(url, { responseType: 'arraybuffer' });
+    const file = await http.get(url, {
+      responseType: 'arraybuffer',
+      headers: authHeader(active.accessToken),
+    });
     return {
       ok: true,
       buffer: Buffer.from(file.data),
@@ -303,13 +349,20 @@ async function downloadMedia(mediaId) {
 
 /**
  * Looks up the phone numbers on the WhatsApp Business Account.
- * Used by `npm run whoami` so the Phone Number ID never has to be
- * hunted for by hand in the Meta dashboard.
+ * Used by `npm run whoami` and the dashboard so the Phone Number ID
+ * never has to be hunted for by hand in the Meta dashboard.
  */
-async function listPhoneNumbers(wabaId) {
+async function listPhoneNumbers(wabaId, accessTokenOverride) {
   try {
-    const res = await http.get(graph(`${wabaId}/phone_numbers`), {
+    const active = await getMetaConfig();
+    const targetWaba = String(wabaId || active.wabaId || '').trim();
+    const token = String(accessTokenOverride || active.accessToken || '').trim();
+    if (!targetWaba || !token) {
+      return { ok: false, error: 'WABA ID and Access Token are required to list numbers' };
+    }
+    const res = await http.get(graph(`${targetWaba}/phone_numbers`), {
       params: { fields: 'id,display_phone_number,verified_name,quality_rating' },
+      headers: authHeader(token),
     });
     return { ok: true, data: res.data.data || [] };
   } catch (err) {
@@ -318,6 +371,7 @@ async function listPhoneNumbers(wabaId) {
 }
 
 module.exports = {
+  getMetaConfig,
   sendText,
   sendList,
   sendButtons,

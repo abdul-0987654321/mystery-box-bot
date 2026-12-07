@@ -352,9 +352,20 @@ const SETTING_KEYS = [
 
 router.get('/api/settings', async (req, res, next) => {
   try {
-    const out = {};
-    for (const key of SETTING_KEYS) out[key] = await store.getSetting(key, '');
+    const out = await store.getSettings(SETTING_KEYS);
+    const meta = await wa.getMetaConfig();
     out._wordingMeta = T.WORDING_FIELDS;
+    out._meta = {
+      activePhoneNumberId: meta.phoneNumberId || '',
+      activeWabaId: meta.wabaId || '',
+      hasCustomPhoneNumberId: meta.hasCustomPhoneNumberId,
+      hasCustomWabaId: meta.hasCustomWabaId,
+      hasCustomAccessToken: meta.hasCustomAccessToken,
+      hasCustomAppSecret: meta.hasCustomAppSecret,
+      hasToken: Boolean(meta.accessToken),
+      hasAppSecret: Boolean(meta.appSecret),
+      isConfigured: Boolean(meta.accessToken && meta.phoneNumberId),
+    };
     res.json(out);
   } catch (err) {
     next(err);
@@ -368,6 +379,51 @@ router.post('/api/settings', async (req, res, next) => {
       if (req.body && req.body[key] !== undefined) {
         await store.setSetting(key, String(req.body[key]));
       }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/meta/numbers', async (req, res, next) => {
+  try {
+    const { wabaId, accessToken } = req.body || {};
+    const meta = await wa.getMetaConfig();
+    const list = await wa.listPhoneNumbers(wabaId, accessToken);
+    if (!list.ok) {
+      return res.status(400).json({ error: list.error || 'Could not load numbers from Meta' });
+    }
+    res.json({ ok: true, numbers: list.data, activePhoneNumberId: meta.phoneNumberId || '' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/api/meta/config', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    if (body.reset === true) {
+      await Promise.all([
+        store.setSetting('meta_phone_number_id', ''),
+        store.setSetting('meta_waba_id', ''),
+        store.setSetting('meta_access_token', ''),
+        store.setSetting('meta_app_secret', ''),
+      ]);
+      return res.json({ ok: true });
+    }
+
+    if (body.phoneNumberId !== undefined) {
+      await store.setSetting('meta_phone_number_id', String(body.phoneNumberId).trim());
+    }
+    if (body.wabaId !== undefined) {
+      await store.setSetting('meta_waba_id', String(body.wabaId).trim());
+    }
+    if (typeof body.accessToken === 'string' && body.accessToken.trim()) {
+      await store.setSetting('meta_access_token', body.accessToken.trim());
+    }
+    if (typeof body.appSecret === 'string' && body.appSecret.trim()) {
+      await store.setSetting('meta_app_secret', body.appSecret.trim());
     }
     res.json({ ok: true });
   } catch (err) {

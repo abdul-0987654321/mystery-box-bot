@@ -19,6 +19,7 @@ const { config } = require('../config');
 const store = require('./store');
 const flow = require('./flow');
 const T = require('./text');
+const wa = require('../meta/client');
 const { isExpired } = require('../expiry');
 
 const router = express.Router();
@@ -47,7 +48,7 @@ router.get('/whatsapp', (req, res) => {
  *    index.js keeps the untouched bytes on req.rawBody, because
  *    re-serialising the parsed JSON changes them and breaks the hash.
  * ------------------------------------------------------------------ */
-function signatureValid(req) {
+function signatureValid(req, appSecret) {
   const header = req.get('X-Hub-Signature-256') || '';
   const [algorithm, received] = header.split('=');
 
@@ -55,7 +56,7 @@ function signatureValid(req) {
   if (!req.rawBody) return false;
 
   const expected = crypto
-    .createHmac('sha256', config.meta.appSecret)
+    .createHmac('sha256', appSecret)
     .update(req.rawBody)
     .digest('hex');
 
@@ -128,10 +129,12 @@ function normalise(message, contact) {
  * 4. The event itself.
  * ------------------------------------------------------------------ */
 router.post('/whatsapp', async (req, res) => {
+  const meta = await wa.getMetaConfig();
+
   // Reject anything that is not genuinely from Meta. Without the app
   // secret we cannot check, so say so loudly rather than pretending.
-  if (config.features.signature) {
-    if (!signatureValid(req)) {
+  if (meta.appSecret) {
+    if (!signatureValid(req, meta.appSecret)) {
       console.warn('[webhook] rejected: bad or missing signature from', req.ip);
       return res.sendStatus(401);
     }
@@ -186,7 +189,7 @@ router.post('/whatsapp', async (req, res) => {
             raw: message,
           });
 
-          if (!config.features.whatsapp) {
+          if (!meta.accessToken || !meta.phoneNumberId) {
             console.error(
               `[webhook] message from ${msg.waId} but WhatsApp is not configured ` +
               '(META_ACCESS_TOKEN / META_PHONE_NUMBER_ID missing) - cannot reply'

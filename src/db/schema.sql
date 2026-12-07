@@ -166,7 +166,13 @@ INSERT INTO settings (key, value) VALUES
   ('msg_btn_box_header', ''),
   ('msg_btn_box', ''),
   ('msg_btn_language_header', ''),
-  ('msg_btn_language', '')
+  ('msg_btn_language', ''),
+  -- WhatsApp Cloud API overrides so the bot number can be switched
+  -- from the dashboard without touching Render environment variables.
+  ('meta_phone_number_id', ''),
+  ('meta_waba_id', ''),
+  ('meta_access_token', ''),
+  ('meta_app_secret', '')
 ON CONFLICT (key) DO NOTHING;
 
 -- Every inbound/outbound message, for debugging and for proof of what was sent.

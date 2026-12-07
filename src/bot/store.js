@@ -17,6 +17,15 @@ async function getSetting(key, fallback = '') {
   return rows.length ? rows[0].value : fallback;
 }
 
+async function getSettings(keys) {
+  if (!Array.isArray(keys) || !keys.length) return {};
+  const { rows } = await query('SELECT key, value FROM settings WHERE key = ANY($1)', [keys]);
+  const out = {};
+  for (const key of keys) out[key] = '';
+  for (const row of rows) out[row.key] = row.value;
+  return out;
+}
+
 async function setSetting(key, value) {
   await query(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
@@ -643,6 +652,7 @@ async function conversationMessages(waId, limit = 300) {
 
 module.exports = {
   getSetting,
+  getSettings,
   setSetting,
   availableLocations,
   saveImage,
