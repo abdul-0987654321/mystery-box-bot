@@ -15,7 +15,9 @@ const path = require('path');
 const { config } = require('../config');
 const store = require('../bot/store');
 const flow = require('../bot/flow');
+const T = require('../bot/text');
 const wa = require('../meta/client');
+const { isExpired } = require('../expiry');
 
 const router = express.Router();
 
@@ -208,6 +210,11 @@ router.get('/api/orders', async (req, res, next) => {
 
 router.post('/api/orders/:id/approve', async (req, res, next) => {
   try {
+    if (isExpired()) {
+      return res.status(403).json({
+        error: 'Automation stopped after February 2027. WhatsApp messages are disabled.',
+      });
+    }
     const result = await flow.deliverApproved(Number(req.params.id));
     if (!result.ok) {
       return res.status(409).json({ error: 'This order is no longer awaiting approval' });
@@ -220,6 +227,11 @@ router.post('/api/orders/:id/approve', async (req, res, next) => {
 
 router.post('/api/orders/:id/reject', async (req, res, next) => {
   try {
+    if (isExpired()) {
+      return res.status(403).json({
+        error: 'Automation stopped after February 2027. WhatsApp messages are disabled.',
+      });
+    }
     const reason = req.body && req.body.reason ? String(req.body.reason).slice(0, 200) : null;
     const result = await flow.deliverRejected(Number(req.params.id), reason);
     if (!result.ok) {
@@ -335,17 +347,14 @@ const SETTING_KEYS = [
   'alert_numbers',
   'languages',
   'default_language',
-  'msg_greeting',
-  'msg_menu_body',
-  'msg_reserved',
-  'msg_screenshot_received',
-  'msg_approved',
+  ...T.WORDING_KEYS,
 ];
 
 router.get('/api/settings', async (req, res, next) => {
   try {
     const out = {};
     for (const key of SETTING_KEYS) out[key] = await store.getSetting(key, '');
+    out._wordingMeta = T.WORDING_FIELDS;
     res.json(out);
   } catch (err) {
     next(err);

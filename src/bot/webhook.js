@@ -18,6 +18,8 @@ const express = require('express');
 const { config } = require('../config');
 const store = require('./store');
 const flow = require('./flow');
+const T = require('./text');
+const { isExpired } = require('../expiry');
 
 const router = express.Router();
 
@@ -141,6 +143,11 @@ router.post('/whatsapp', async (req, res) => {
   // would make the bot reply to the same customer twice.
   res.sendStatus(200);
 
+  if (isExpired()) {
+    console.warn('[webhook] service expired after February 2027 - ignoring incoming message');
+    return;
+  }
+
   const body = req.body || {};
   if (body.object !== 'whatsapp_business_account') return;
 
@@ -198,11 +205,15 @@ router.post('/whatsapp', async (req, res) => {
           // try once more.
           try {
             const wa = require('../meta/client');
-            await wa.sendText(
-              msg.waId,
+            let fallbackText =
               'Sorry, something went wrong at our end. Please send that again, ' +
-                'or reply *list* to start over.'
-            );
+              'or reply *list* to start over.';
+            try {
+              fallbackText = await T.errorFallback();
+            } catch (e) {
+              /* database may be down; keep default apology */
+            }
+            await wa.sendText(msg.waId, fallbackText);
           } catch (tellErr) {
             console.error('[webhook] could not even apologise:', tellErr.message);
           }

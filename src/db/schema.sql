@@ -132,12 +132,41 @@ INSERT INTO settings (key, value) VALUES
   -- Set this and every customer starts in it, with no menu shown.
   ('default_language', ''),
   -- Wording the owner can change without a redeploy. Empty means
-  -- "use the built-in text". Placeholders are listed in bot/messages.js.
+  -- "use the built-in text". Placeholders are listed in bot/text.js.
   ('msg_greeting', ''),
+  ('msg_welcome_back', ''),
+  ('msg_no_boxes', ''),
+  ('msg_price_menu_body', ''),
+  ('msg_price_menu_fallback', ''),
+  ('msg_preview_pins', ''),
   ('msg_menu_body', ''),
+  ('msg_menu_fallback', ''),
   ('msg_reserved', ''),
+  ('msg_already_reserved', ''),
+  ('msg_already_have_order', ''),
+  ('msg_payment_info_no_order', ''),
   ('msg_screenshot_received', ''),
-  ('msg_approved', '')
+  ('msg_screenshot_no_order', ''),
+  ('msg_duplicate_screenshot', ''),
+  ('msg_approved', ''),
+  ('msg_rejected', ''),
+  ('msg_expired', ''),
+  ('msg_cancelled', ''),
+  ('msg_nothing_to_cancel', ''),
+  ('msg_thanks', ''),
+  ('msg_could_not_hear', ''),
+  ('msg_language_prompt', ''),
+  ('msg_which_language', ''),
+  ('msg_language_set', ''),
+  ('msg_help', ''),
+  ('msg_generic_fallback', ''),
+  ('msg_error_fallback', ''),
+  ('msg_btn_price_header', ''),
+  ('msg_btn_price', ''),
+  ('msg_btn_box_header', ''),
+  ('msg_btn_box', ''),
+  ('msg_btn_language_header', ''),
+  ('msg_btn_language', '')
 ON CONFLICT (key) DO NOTHING;
 
 -- Every inbound/outbound message, for debugging and for proof of what was sent.

@@ -12,10 +12,12 @@ const store = require('../bot/store');
 const wa = require('../meta/client');
 const M = require('../bot/messages');
 const T = require('../bot/text');
+const { isExpired } = require('../expiry');
 
 const EVERY_MS = 60 * 1000;
 
 async function runOnce() {
+  if (isExpired()) return;
   try {
     const expired = await store.expireStaleReservations();
     if (!expired.length) return;
@@ -25,7 +27,7 @@ async function runOnce() {
     for (const { order, location } of expired) {
       if (!location) continue;
       const language = await store.conversationLanguage(order.customer_wa);
-      const text = await T.inLanguage(M.expired(location), language);
+      const text = await T.inLanguage(await T.expired(location), language);
       await wa.sendText(order.customer_wa, text);
       await store.saveConversation(order.customer_wa, 'browsing', {}, 'reservation expired');
     }

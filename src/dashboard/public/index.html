@@ -166,6 +166,17 @@
     font-weight: 400; color: var(--muted); font-size: 11.5px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+  .wording-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 8px; margin: 16px 0 5px;
+  }
+  .wording-head label { margin: 0; }
+  .wording-head:first-child { margin-top: 0; }
+  .wording-fill {
+    background: transparent; color: var(--accent); border: 0;
+    padding: 0; min-height: 0; font-size: 12px; font-weight: 550; flex: none;
+  }
+  .wording-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 
   /* ---- photo upload ---- */
   .uploader {
@@ -449,27 +460,18 @@
     <div class="panel">
       <h3>Your own wording</h3>
       <p class="hint" style="margin-top:0">
-        Leave a box empty to keep the standard message. Words in curly brackets are
-        filled in automatically &mdash; keep them exactly as they are. Whatever you write
-        is translated into the customer's language before it is sent.
+        Leave a box empty to keep the standard message shown in grey. Click
+        <b>Edit default</b> on any box to load the standard text so you can tweak it.
+        Words in curly brackets are filled in automatically &mdash; keep them as they are.
+        Everything you write in English is translated into the customer's language automatically.
       </p>
 
-      <label for="msgGreeting">Welcome message <span class="keys">{business}</span></label>
-      <textarea id="msgGreeting" placeholder="Standard welcome message"></textarea>
+      <div id="wordingFields"></div>
 
-      <label for="msgMenuBody">Above the box list <span class="keys">{count}</span></label>
-      <textarea id="msgMenuBody" placeholder="Standard list message"></textarea>
-
-      <label for="msgReserved">Payment message <span class="keys">{box} {amount} {minutes} {payment} {reference}</span></label>
-      <textarea id="msgReserved" placeholder="Standard payment message"></textarea>
-
-      <label for="msgScreenshot">After a screenshot arrives</label>
-      <textarea id="msgScreenshot" placeholder="Standard thank you message"></textarea>
-
-      <label for="msgApproved">When you approve a payment <span class="keys">{box} {area} {maps}</span></label>
-      <textarea id="msgApproved" placeholder="Standard approval message"></textarea>
-
-      <button id="saveMessages" style="margin-top:16px">Save wording</button>
+      <div class="wording-actions">
+        <button id="saveMessages">Save wording</button>
+        <button type="button" class="quiet" id="fillDefaults">Fill empty boxes with defaults</button>
+      </div>
     </div>
   </section>
 
@@ -847,6 +849,31 @@ async function openChat(waId) {
 }
 
 /* ---- settings ---- */
+let wordingMeta = [];
+
+function renderWordingFields(values) {
+  const wrap = document.getElementById('wordingFields');
+  if (!wrap) return;
+  wrap.innerHTML = wordingMeta.map((f) => {
+    const id = 'w_' + f.key;
+    const keys = f.placeholders && f.placeholders.length
+      ? ' <span class="keys">' + f.placeholders.map((p) => '{' + esc(p) + '}').join(' ') + '</span>'
+      : '';
+    const field = f.short
+      ? `<input id="${esc(id)}" data-wkey="${esc(f.key)}" placeholder="${esc(f.defaultText)}">`
+      : `<textarea id="${esc(id)}" data-wkey="${esc(f.key)}" placeholder="${esc(f.defaultText)}"></textarea>`;
+    return `<div class="wording-head">
+      <label for="${esc(id)}">${esc(f.label)}${keys}</label>
+      <button type="button" class="wording-fill" data-fill="${esc(f.key)}">Edit default</button>
+    </div>${field}`;
+  }).join('');
+
+  wordingMeta.forEach((f) => {
+    const el = document.querySelector('[data-wkey="' + f.key + '"]');
+    if (el) el.value = values[f.key] || '';
+  });
+}
+
 async function loadSettings() {
   const s = await api('/settings');
   if (!s) return;
@@ -857,11 +884,8 @@ async function loadSettings() {
   document.getElementById('alertNumbers').value = s.alert_numbers || '';
   document.getElementById('languages').value = s.languages || '';
   document.getElementById('defaultLanguage').value = s.default_language || '';
-  document.getElementById('msgGreeting').value = s.msg_greeting || '';
-  document.getElementById('msgMenuBody').value = s.msg_menu_body || '';
-  document.getElementById('msgReserved').value = s.msg_reserved || '';
-  document.getElementById('msgScreenshot').value = s.msg_screenshot_received || '';
-  document.getElementById('msgApproved').value = s.msg_approved || '';
+  if (Array.isArray(s._wordingMeta)) wordingMeta = s._wordingMeta;
+  renderWordingFields(s);
   if (s.business_name) {
     document.getElementById('title').innerHTML =
       esc(s.business_name) + ' <span>admin</span>';
@@ -880,6 +904,16 @@ async function loadAll() {
 document.body.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+
+  if (t.dataset.fill) {
+    const f = wordingMeta.find((x) => x.key === t.dataset.fill);
+    const el = document.querySelector('[data-wkey="' + t.dataset.fill + '"]');
+    if (f && el) {
+      el.value = f.defaultText;
+      el.focus();
+    }
+    return;
+  }
 
   if (t.dataset.drop) {
     pendingPhotos.splice(Number(t.dataset.drop), 1);
@@ -1015,16 +1049,23 @@ document.getElementById('save').addEventListener('click', async (e) => {
   e.target.disabled = false;
 });
 
+document.getElementById('fillDefaults').addEventListener('click', () => {
+  wordingMeta.forEach((f) => {
+    const el = document.querySelector('[data-wkey="' + f.key + '"]');
+    if (el && !el.value.trim()) el.value = f.defaultText;
+  });
+  flash('Default wording filled into empty boxes. Edit and click Save wording.');
+});
+
 document.getElementById('saveMessages').addEventListener('click', async (e) => {
   try {
     e.target.disabled = true;
-    await api('/settings', { method: 'POST', body: JSON.stringify({
-      msg_greeting: document.getElementById('msgGreeting').value,
-      msg_menu_body: document.getElementById('msgMenuBody').value,
-      msg_reserved: document.getElementById('msgReserved').value,
-      msg_screenshot_received: document.getElementById('msgScreenshot').value,
-      msg_approved: document.getElementById('msgApproved').value,
-    })});
+    const payload = {};
+    wordingMeta.forEach((f) => {
+      const el = document.querySelector('[data-wkey="' + f.key + '"]');
+      if (el) payload[f.key] = el.value;
+    });
+    await api('/settings', { method: 'POST', body: JSON.stringify(payload) });
     flash('Wording saved. New messages use it straight away.');
     await loadSettings();
   } catch (err) {

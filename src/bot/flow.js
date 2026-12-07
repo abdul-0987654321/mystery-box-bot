@@ -43,7 +43,7 @@ async function askLanguage(waId, language, prompt) {
 
   // On first contact there is no language to use, so this is English.
   // When someone already in Urdu asks to change, it is in Urdu.
-  const body = await T.inLanguage(prompt || M.languagePrompt(), language);
+  const body = await T.inLanguage(prompt || (await T.languagePrompt()), language);
 
   // Three or fewer fit as reply buttons, which sit right under the
   // message. A list would hide them behind a Choose button, which is
@@ -58,9 +58,9 @@ async function askLanguage(waId, language, prompt) {
           })),
         })
       : await wa.sendList(waId, {
-          header: await T.inLanguage('Language', language),
+          header: await T.inLanguage(await T.label('msg_btn_language_header', 'Language'), language),
           body,
-          buttonText: await T.inLanguage('Choose', language),
+          buttonText: await T.inLanguage(await T.label('msg_btn_language', 'Choose'), language),
           rows: offered.map((name) => ({
             id: `${LANG_PREFIX}${name}`,
             title: T.nativeName(name),
@@ -158,7 +158,7 @@ async function showPrices(waId, language) {
   const tiers = await store.availablePrices();
 
   if (!tiers.length) {
-    await say(waId, M.noBoxes(), false, language);
+    await say(waId, await T.noBoxes(), false, language);
     return { state: 'browsing' };
   }
 
@@ -183,14 +183,14 @@ async function showPrices(waId, language) {
   }));
 
   const list = await wa.sendList(waId, {
-    header: await T.inLanguage('Choose a price', language),
-    body: await T.inLanguage(M.priceMenuBody(tiers.length), language),
-    buttonText: await T.inLanguage('See prices', language),
+    header: await T.inLanguage(await T.label('msg_btn_price_header', 'Choose a price'), language),
+    body: await T.inLanguage(await T.priceMenuBody(tiers.length), language),
+    buttonText: await T.inLanguage(await T.label('msg_btn_price', 'See prices'), language),
     rows,
   });
 
   if (!list.ok) {
-    await say(waId, M.priceMenuFallback(tiers), false, language);
+    await say(waId, await T.priceMenuFallback(tiers), false, language);
   }
 
   return { state: 'choosing_price' };
@@ -207,7 +207,7 @@ async function showLocations(waId, language, price = null) {
   const locations = await store.availableLocations(10, price);
 
   if (!locations.length) {
-    await say(waId, M.noBoxes(), false, language);
+    await say(waId, await T.noBoxes(), false, language);
     return { state: 'browsing', locations };
   }
 
@@ -215,7 +215,7 @@ async function showLocations(waId, language, price = null) {
   const shown = locations.map((l, i) => ({ ...l, name: named[i] || l.name }));
 
   if (shown.some((l) => l.preview_maps_url)) {
-    await say(waId, M.previewPins(shown), false, language);
+    await say(waId, await T.previewPins(shown), false, language);
   }
 
   // The names and landmarks are content, not labels, so they are
@@ -234,16 +234,16 @@ async function showLocations(waId, language, price = null) {
   });
 
   const list = await wa.sendList(waId, {
-    header: await T.inLanguage('Available boxes', language),
+    header: await T.inLanguage(await T.label('msg_btn_box_header', 'Available boxes'), language),
     body: await T.inLanguage(await T.menuBody(locations.length), language),
-    buttonText: await T.inLanguage('See boxes', language),
+    buttonText: await T.inLanguage(await T.label('msg_btn_box', 'See boxes'), language),
     rows,
   });
 
   // If the interactive message is rejected for any reason, fall back to
   // a numbered text menu rather than leaving the customer with nothing.
   if (!list.ok) {
-    await say(waId, M.menuFallback(locations), false, language);
+    await say(waId, await T.menuFallback(locations), false, language);
   }
 
   return { state: 'browsing', locations };
@@ -255,7 +255,7 @@ async function pickLocation(waId, senderName, locationId, language) {
   if (existing) {
     await say(
       waId,
-      M.alreadyHaveOrder(
+      await T.alreadyHaveOrder(
         { name: existing.location_name },
         existing.reference_code,
         config.reservationMinutes
@@ -270,9 +270,9 @@ async function pickLocation(waId, senderName, locationId, language) {
 
   if (!result.ok) {
     if (result.reason === 'taken') {
-      await say(waId, M.alreadyReserved(result.location), false, language);
+      await say(waId, await T.alreadyReserved(result.location), false, language);
     } else {
-      await say(waId, M.genericFallback(), false, language);
+      await say(waId, await T.genericFallback(), false, language);
     }
     await showPrices(waId, language);
     return 'browsing';
@@ -320,7 +320,7 @@ async function handleScreenshot(waId, payload, language) {
   const order = await store.liveOrderFor(waId);
 
   if (!order) {
-    await say(waId, M.screenshotNoOrder(), false, language);
+    await say(waId, await T.screenshotNoOrder(), false, language);
     return 'browsing';
   }
 
@@ -347,7 +347,7 @@ async function handleScreenshot(waId, payload, language) {
   });
 
   if (!attached.ok && attached.reason === 'duplicate') {
-    await say(waId, M.duplicateScreenshot(), false, language);
+    await say(waId, await T.duplicateScreenshot(), false, language);
     return 'awaiting_payment';
   }
 
@@ -395,7 +395,7 @@ async function deliverRejected(orderId, reason) {
   if (!result.ok) return result;
 
   const language = await store.conversationLanguage(result.order.customer_wa);
-  await say(result.order.customer_wa, M.rejected(reason), false, language);
+  await say(result.order.customer_wa, await T.rejected(reason), false, language);
   await store.saveConversation(result.order.customer_wa, 'browsing', {}, 'order rejected');
 
   return result;
@@ -417,7 +417,7 @@ async function handleMessage(payload) {
     if (payload.listReplyId.startsWith(LANG_PREFIX)) {
       const chosen = payload.listReplyId.slice(LANG_PREFIX.length);
       await store.rememberLanguage(waId, chosen);
-      await say(waId, M.languageSet(T.nativeName(chosen)), false, chosen);
+      await say(waId, await T.languageSet(T.nativeName(chosen)), false, chosen);
       const shown = await showPrices(waId, chosen);
       await store.saveConversation(waId, shown.state, {}, `[language: ${chosen}]`);
       return;
@@ -477,7 +477,7 @@ async function handleMessage(payload) {
     if (!text) {
       const known = heard || (await store.conversationLanguage(waId));
       if (heard) await store.rememberLanguage(waId, heard);
-      await say(waId, M.couldNotHear(), true, known);
+      await say(waId, await T.couldNotHear(), true, known);
       await store.saveConversation(waId, 'browsing', {}, '[could not hear the voice note]');
       return;
     }
@@ -593,7 +593,7 @@ async function handleMessage(payload) {
       // where they had got to and read as though nothing they did
       // had registered. The menu comes when they ask for it.
       if (!firstTime) {
-        await say(waId, M.welcomeBack(), byVoice, language);
+        await say(waId, await T.welcomeBack(), byVoice, language);
         state = convo.state;
         break;
       }
@@ -639,7 +639,7 @@ async function handleMessage(payload) {
         await sendSettingImage(waId, 'payment_image_url', 'Picture of the payment details');
         state = 'awaiting_payment';
       } else {
-        await say(waId, M.paymentInfoNoOrder(), byVoice, language);
+        await say(waId, await T.paymentInfoNoOrder(), byVoice, language);
       }
       break;
     }
@@ -654,11 +654,11 @@ async function handleMessage(payload) {
           break;
         }
         // No menu configured, so ask them to name one.
-        await say(waId, M.whichLanguage(), byVoice, previous);
+        await say(waId, await T.whichLanguage(), byVoice, previous);
         break;
       }
 
-      await say(waId, M.languageSet(T.nativeName(language)), byVoice, language);
+      await say(waId, await T.languageSet(T.nativeName(language)), byVoice, language);
       const shown = await showPrices(waId, language);
       state = shown.state;
       break;
@@ -667,35 +667,44 @@ async function handleMessage(payload) {
     case 'cancel': {
       const released = await store.cancelOwnOrder(waId);
       if (!released.ok) {
-        await say(waId, M.nothingToCancel(), byVoice, language);
+        await say(waId, await T.nothingToCancel(), byVoice, language);
         const shown = await showPrices(waId, language);
         state = shown.state;
         break;
       }
-      await say(waId, M.cancelled(released.location), byVoice, language);
+      await say(waId, await T.cancelled(released.location), byVoice, language);
       const shown = await showPrices(waId, language);
       state = shown.state;
       break;
     }
 
     case 'thanks': {
-      await say(waId, M.thanks(), byVoice, language);
+      await say(waId, await T.thanks(), byVoice, language);
       state = 'done';
       break;
     }
 
     case 'help': {
       const businessName = await store.getSetting('business_name', 'Mystery Box');
-      // `reply` already comes back in the customer's language, so it
-      // does not need translating again.
-      if (reply) await say(waId, reply, byVoice);
-      else await say(waId, M.help(businessName), byVoice, language);
+      // Custom dashboard wording always wins over OpenAI's generic reply.
+      if (await T.hasCustom('msg_help')) {
+        await say(waId, await T.help(businessName), byVoice, language);
+      } else if (reply) {
+        await say(waId, reply, byVoice);
+      } else {
+        await say(waId, await T.help(businessName), byVoice, language);
+      }
       break;
     }
 
     default: {
-      if (reply) await say(waId, reply, byVoice);
-      else await say(waId, M.genericFallback(), byVoice, language);
+      if (await T.hasCustom('msg_generic_fallback')) {
+        await say(waId, await T.genericFallback(), byVoice, language);
+      } else if (reply) {
+        await say(waId, reply, byVoice);
+      } else {
+        await say(waId, await T.genericFallback(), byVoice, language);
+      }
       break;
     }
   }

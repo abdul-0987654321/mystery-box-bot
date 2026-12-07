@@ -16,6 +16,7 @@
 const axios = require('axios');
 const FormData = require('form-data');
 const { config } = require('../config');
+const { isExpired } = require('../expiry');
 
 const http = axios.create({
   timeout: 20000,
@@ -87,6 +88,10 @@ function logOutgoing(payload, logBody) {
 }
 
 async function send(payload, label, logBody) {
+  if (isExpired()) {
+    console.warn(`[meta] blocked ${label} - service expired after February 2027`);
+    return { ok: false, error: 'Service expired after February 2027' };
+  }
   try {
     const res = await http.post(messagesUrl(), {
       messaging_product: 'whatsapp',
@@ -185,6 +190,10 @@ async function sendButtons(to, { body, buttons }) {
  * other formats arrive as a playable attachment instead.
  */
 async function uploadMedia(buffer, filename, mimeType) {
+  if (isExpired()) {
+    console.warn('[meta] blocked uploadMedia - service expired after February 2027');
+    return { ok: false, error: 'Service expired after February 2027' };
+  }
   try {
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');

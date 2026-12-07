@@ -9,6 +9,7 @@ const store = require('./bot/store');
 const expireJob = require('./jobs/expireReservations');
 const { pool } = require('./db/pool');
 const { applySchema } = require('./db/migrate');
+const { isExpired } = require('./expiry');
 
 validate();
 
@@ -56,9 +57,9 @@ app.get('/health', async (req, res) => {
 
   try {
     await pool.query('SELECT 1 FROM locations LIMIT 1');
-    res.json({ ok: true, db: 'up', build, features });
+    res.json({ ok: true, db: 'up', expired: isExpired(), build, features });
   } catch (err) {
-    res.status(503).json({ ok: false, db: 'down', error: err.message, build, features });
+    res.status(503).json({ ok: false, db: 'down', expired: isExpired(), error: err.message, build, features });
   }
 });
 
